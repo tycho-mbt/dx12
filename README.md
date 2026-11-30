@@ -1,5 +1,7 @@
 # laplaceliu/tycho_dx12
 
+> Part of the [Tycho](https://github.com/tycho-mbt/tycho) graphics stack — mounted there as the `dx12/` submodule.
+
 Pure-MoonBit Direct3D 12 bindings for Tycho — the Windows counterpart of `laplaceliu/tycho_vulkan`.
 
 Zero user C and zero import libraries: `d3d12.dll` and `dxgi.dll` are loaded at runtime with
@@ -46,7 +48,7 @@ SDK). It covers **the whole surface**: 125 interfaces / 2753 methods, i.e. every
 
 ```bash
 python tools/gen-dx12-bindings.py            # writes dispatch_generated.{c,mbt}
-python tools/gen-dx12-bindings.py --check    # drift gate, wired into ./check-generated.sh
+python tools/gen-dx12-bindings.py --check    # drift gate; also run by python tools/codegen.py check
 python tools/dx12-coverage.py --check        # 100% gate: header surface vs manifest (binding)
 python tools/dx12-exec-coverage.py --check   # 100% gate: 2753/2753 COM methods + 15/15 free entry points
 python tools/dx12-exec-coverage.py --live-only # report genuinely live-exercised methods separately
