@@ -98,9 +98,9 @@ static const GUID kIID_IDXGISwapChain3 = {0x94d99bdb, 0xf1f8, 0x4ab0,
 #define TYCHO_DX12_RT_FORMAT_PIXEL_BYTES 4
 #define TYCHO_DX12_PITCH_ALIGNMENT 256
 #define TYCHO_DX12_FRAME_COUNT 3
-#define TYCHO_DX12_SRV_HEAP_SIZE 4096
-#define TYCHO_DX12_TRANSIENT_SRV_BASE 3584
-#define TYCHO_DX12_SAMPLER_HEAP_SIZE 1024
+#define TYCHO_DX12_SRV_HEAP_SIZE 8192
+#define TYCHO_DX12_TRANSIENT_SRV_BASE 7680
+#define TYCHO_DX12_SAMPLER_HEAP_SIZE 2048
 #define TYCHO_DX12_BLIT_PSO_CACHE_MAX 16
 #define TYCHO_DX12_MAX_TOUCHED_BUFFERS 128
 
@@ -200,6 +200,8 @@ typedef struct TychoDxPipeline {
   ID3D12RootSignature *root_signature;
   ID3D12PipelineState *pso;
   D3D_PRIMITIVE_TOPOLOGY topology;
+  int has_base_info;
+  UINT base_info_root;
 } TychoDxPipeline;
 
 typedef struct TychoDxTexture {
@@ -230,6 +232,7 @@ typedef struct TychoDxTexture {
 // A sampler slot in the device's shader-visible sampler heap.
 typedef struct TychoDxSampler {
   UINT slot;
+  D3D12_SAMPLER_DESC desc;
   struct TychoDxDevice *dev;  // heap owner, for slot recycling
 } TychoDxSampler;
 
@@ -298,6 +301,8 @@ typedef struct TychoDxCommands {
   D3D_PRIMITIVE_TOPOLOGY topology;
   struct TychoDxBuffer *touched_buffers[TYCHO_DX12_MAX_TOUCHED_BUFFERS];
   int touched_buffer_count;
+  int has_base_info;
+  UINT base_info_root;
 } TychoDxCommands;
 
 static TychoDxDevice *as_device(uint64_t p) { return (TychoDxDevice *)(uintptr_t)p; }
@@ -1001,6 +1006,8 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_commands_begin(uint64_t p) {
   cmds->has_custom_scissor = 0;
   cmds->topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
   cmds->touched_buffer_count = 0;
+  cmds->has_base_info = 0;
+  cmds->base_info_root = 0;
   return 1;
 }
 
@@ -1095,6 +1102,8 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_pipeline(uint64_t cmd_p, uint64_t 
   cmds->topology =
       pipe->topology ? pipe->topology : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
   cmds->list->lpVtbl->IASetPrimitiveTopology(cmds->list, cmds->topology);
+  cmds->has_base_info = pipe->has_base_info;
+  cmds->base_info_root = pipe->base_info_root;
   return 1;
 }
 
@@ -1216,10 +1225,21 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_extra_targets(uint64_t cmd_p, uint
   return 1;
 }
 
+static void dx12_set_base_info(TychoDxCommands *cmds, int32_t base_vertex,
+                               int32_t base_instance) {
+  if (cmds && cmds->has_base_info) {
+    int32_t vals[2];
+    vals[0] = base_vertex;
+    vals[1] = base_instance;
+    cmds->list->lpVtbl->SetGraphicsRoot32BitConstants(cmds->list, cmds->base_info_root, 2, vals, 0);
+  }
+}
+
 MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_draw(uint64_t cmd_p, uint64_t tex_p, int32_t vertices,
                                               int32_t instances, int32_t flip_y) {
   TychoDxCommands *cmds = as_commands(cmd_p);
   if (!dx12_prepare_draw(cmds, as_texture(tex_p), flip_y)) return 0;
+  dx12_set_base_info(cmds, 0, 0);
   cmds->list->lpVtbl->DrawInstanced(cmds->list, (UINT)vertices,
                                     instances > 0 ? (UINT)instances : 1U, 0, 0);
   return 1;
@@ -1231,6 +1251,7 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_draw_instanced(uint64_t cmd_p, uint64_
                                                          int32_t first_instance, int32_t flip_y) {
   TychoDxCommands *cmds = as_commands(cmd_p);
   if (!dx12_prepare_draw(cmds, as_texture(tex_p), flip_y)) return 0;
+  dx12_set_base_info(cmds, first_vertex, first_instance);
   cmds->list->lpVtbl->DrawInstanced(cmds->list, (UINT)vertices,
                                     instances > 0 ? (UINT)instances : 1U, (UINT)first_vertex,
                                     (UINT)first_instance);
@@ -1243,6 +1264,7 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_draw_indexed(uint64_t cmd_p, uint64_t 
                                                        int32_t vertex_offset, int32_t flip_y) {
   TychoDxCommands *cmds = as_commands(cmd_p);
   if (!dx12_prepare_draw(cmds, as_texture(tex_p), flip_y)) return 0;
+  dx12_set_base_info(cmds, vertex_offset, 0);
   cmds->list->lpVtbl->DrawIndexedInstanced(cmds->list, (UINT)index_count,
                                            instances > 0 ? (UINT)instances : 1U,
                                            (UINT)first_index, vertex_offset, 0);
@@ -1254,6 +1276,7 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_draw_indexed_instanced(
     int32_t vertex_offset, int32_t first_instance, int32_t flip_y) {
   TychoDxCommands *cmds = as_commands(cmd_p);
   if (!dx12_prepare_draw(cmds, as_texture(tex_p), flip_y)) return 0;
+  dx12_set_base_info(cmds, vertex_offset, first_instance);
   cmds->list->lpVtbl->DrawIndexedInstanced(cmds->list, (UINT)index_count,
                                            instances > 0 ? (UINT)instances : 1U,
                                            (UINT)first_index, vertex_offset, (UINT)first_instance);
@@ -1879,6 +1902,45 @@ static D3D12_BLEND_OP dx12_blend_op(int32_t code) {
   }
 }
 
+static int dx12_dxil_uses_cbv(const uint8_t *bc, int32_t len, uint32_t reg) {
+  uint32_t part_count, i;
+  if (!bc || len < 36) return 0;
+  if (bc[0] != 'D' || bc[1] != 'X' || bc[2] != 'B' || bc[3] != 'C') return 0;
+  memcpy(&part_count, bc + 28, 4);
+  if (part_count > 64 || (int64_t)32 + (int64_t)part_count * 4 > len) return 0;
+  for (i = 0; i < part_count; i++) {
+    uint32_t off, psize;
+    memcpy(&off, bc + 32 + i * 4, 4);
+    if ((int64_t)off + 8 > len) continue;
+    memcpy(&psize, bc + off + 4, 4);
+    if (memcmp(bc + off, "PSV0", 4) == 0 && (int64_t)off + 8 + psize <= len && psize >= 8) {
+      const uint8_t *p = bc + off + 8;
+      uint32_t info_sz, res_cnt, res_sz, pos, j;
+      memcpy(&info_sz, p, 4);
+      pos = 4 + info_sz;
+      if (pos + 4 > psize) return 0;
+      memcpy(&res_cnt, p + pos, 4);
+      pos += 4;
+      if (res_cnt == 0 || pos + 4 > psize) return 0;
+      memcpy(&res_sz, p + pos, 4);
+      pos += 4;
+      if (res_sz < 16 || pos + (uint64_t)res_cnt * res_sz > psize) return 0;
+      for (j = 0; j < res_cnt; j++) {
+        uint32_t rtype, rspace, lb, ub;
+        memcpy(&rtype, p + pos + j * res_sz + 0, 4);
+        memcpy(&rspace, p + pos + j * res_sz + 4, 4);
+        memcpy(&lb, p + pos + j * res_sz + 8, 4);
+        memcpy(&ub, p + pos + j * res_sz + 12, 4);
+        if (rtype == 2 && rspace == 0 && reg >= lb && reg <= ub) {
+          return 1;
+        }
+      }
+      return 0;
+    }
+  }
+  return 0;
+}
+
 // Full RHI graphics pipeline creation: supports explicit register layouts
 // (CBVs, per-slot Texture SRV+Sampler pairs, Storage Buffer SRVs, Accel SRVs,
 // Bindless space1 tables, Push Constants at b15), BlendMode/BlendState,
@@ -2024,6 +2086,17 @@ MOONBIT_FFI_EXPORT uint64_t tycho_dx12_pipeline_create_ex(
     root_params[p_idx].Constants.RegisterSpace = 0;
     root_params[p_idx].Constants.Num32BitValues = (UINT)(push_bytes / 4);
     root_params[p_idx].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    p_idx++;
+  }
+  // 8. Optional SPIRV_Cross_VertexInfo (BaseVertex, BaseInstance at b14, space0)
+  if (dx12_dxil_uses_cbv(vs, vs_len, 14)) {
+    pipe->has_base_info = 1;
+    pipe->base_info_root = (UINT)p_idx;
+    root_params[p_idx].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    root_params[p_idx].Constants.ShaderRegister = 14;
+    root_params[p_idx].Constants.RegisterSpace = 0;
+    root_params[p_idx].Constants.Num32BitValues = 2;
+    root_params[p_idx].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
     p_idx++;
   }
 
@@ -2560,39 +2633,42 @@ static void dx12_bind_descriptor_heaps(TychoDxCommands *cmds) {
   }
 }
 
+static void dx12_fill_texture_srv_desc(TychoDxTexture *tex,
+                                       D3D12_SHADER_RESOURCE_VIEW_DESC *desc) {
+  UINT mips = tex->mip_levels > 0 ? (UINT)tex->mip_levels : 1U;
+  UINT layers = tex->array_layers > 0 ? (UINT)tex->array_layers : 1U;
+  memset(desc, 0, sizeof *desc);
+  desc->Format = tex->is_depth ? dx12_depth_srv_format(tex->format) : tex->format;
+  desc->Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  if (tex->sample_count > 1) {
+    desc->ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
+  } else if (tex->is_cube) {
+    desc->ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+    desc->TextureCube.MostDetailedMip = 0;
+    desc->TextureCube.MipLevels = mips;
+  } else if (layers > 1) {
+    desc->ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+    desc->Texture2DArray.MostDetailedMip = 0;
+    desc->Texture2DArray.MipLevels = mips;
+    desc->Texture2DArray.FirstArraySlice = 0;
+    desc->Texture2DArray.ArraySize = layers;
+  } else {
+    desc->ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    desc->Texture2D.MostDetailedMip = 0;
+    desc->Texture2D.MipLevels = mips;
+  }
+}
+
 static int texture_make_srv(TychoDxDevice *dev, TychoDxTexture *tex) {
   D3D12_SHADER_RESOURCE_VIEW_DESC desc;
   D3D12_CPU_DESCRIPTOR_HANDLE handle;
   UINT slot;
-  UINT mips;
-  UINT layers;
   if (!dev || !tex || !tex->resource) return 0;
   if (tex->has_srv) return 1;
   if (!srv_alloc_slot(dev, &slot)) return 0;
   dev->srv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(dev->srv_heap, &handle);
   handle.ptr += (SIZE_T)slot * dev->srv_increment;
-  mips = tex->mip_levels > 0 ? (UINT)tex->mip_levels : 1U;
-  layers = tex->array_layers > 0 ? (UINT)tex->array_layers : 1U;
-  memset(&desc, 0, sizeof desc);
-  desc.Format = tex->is_depth ? dx12_depth_srv_format(tex->format) : tex->format;
-  desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-  if (tex->sample_count > 1) {
-    desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
-  } else if (tex->is_cube) {
-    desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
-    desc.TextureCube.MostDetailedMip = 0;
-    desc.TextureCube.MipLevels = mips;
-  } else if (layers > 1) {
-    desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
-    desc.Texture2DArray.MostDetailedMip = 0;
-    desc.Texture2DArray.MipLevels = mips;
-    desc.Texture2DArray.FirstArraySlice = 0;
-    desc.Texture2DArray.ArraySize = layers;
-  } else {
-    desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-    desc.Texture2D.MostDetailedMip = 0;
-    desc.Texture2D.MipLevels = mips;
-  }
+  dx12_fill_texture_srv_desc(tex, &desc);
   dev->device->lpVtbl->CreateShaderResourceView(dev->device, tex->resource, &desc, handle);
   tex->srv_slot = slot;
   tex->has_srv = 1;
@@ -3128,6 +3204,7 @@ MOONBIT_FFI_EXPORT uint64_t tycho_dx12_sampler_create_ex(
   desc.MaxAnisotropy = anisotropy < 1.0f ? 1U : (UINT)anisotropy;
   desc.MinLOD = min_lod;
   desc.MaxLOD = max_lod;
+  sampler->desc = desc;
   dev->sampler_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(dev->sampler_heap, &handle);
   handle.ptr += (SIZE_T)slot * dev->sampler_increment;
   dev->device->lpVtbl->CreateSampler(dev->device, &desc, handle);
@@ -3803,7 +3880,10 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_execute_indirect_counted(
   if (!sig) return 0;
   dx12_buffer_transition(cmds, args, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
   dx12_buffer_transition(cmds, counts, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
-  if (kind != 2 && !dx12_prepare_draw(cmds, as_texture(tex_p), flip_y)) return 0;
+  if (kind != 2) {
+    if (!dx12_prepare_draw(cmds, as_texture(tex_p), flip_y)) return 0;
+    dx12_set_base_info(cmds, 0, 0);
+  }
   cmds->list->lpVtbl->ExecuteIndirect(cmds->list, sig, (UINT)max_count, args->resource,
                                       (UINT64)arg_offset, counts->resource, (UINT64)count_offset);
   return 1;
@@ -3854,7 +3934,10 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_execute_indirect(uint64_t cmd_p, uint6
   sig = ensure_indirect_signature(cmds->dev, kind);
   if (!sig) return 0;
   dx12_buffer_transition(cmds, args, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
-  if (kind != 2 && !dx12_prepare_draw(cmds, as_texture(tex_p), flip_y)) return 0;
+  if (kind != 2) {
+    if (!dx12_prepare_draw(cmds, as_texture(tex_p), flip_y)) return 0;
+    dx12_set_base_info(cmds, 0, 0);
+  }
   cmds->list->lpVtbl->ExecuteIndirect(cmds->list, sig, (UINT)max_count, args->resource,
                                       (UINT64)arg_offset, NULL, 0);
   return 1;
@@ -5405,6 +5488,345 @@ MOONBIT_FFI_EXPORT void tycho_dx12_accel_destroy(uint64_t accel_p) {
   free(accel);
 }
 
+// Multi-geometry BLAS build.
+MOONBIT_FFI_EXPORT uint64_t tycho_dx12_blas_create_multi(
+    uint64_t dev_p, int32_t count, const uint64_t *vaddrs, const int32_t *vcounts,
+    const int32_t *vstrides, const uint64_t *iaddrs, const int32_t *icounts,
+    const int32_t *index32s, const int32_t *opaques) {
+  TychoDxDevice *dev = as_device(dev_p);
+  D3D12_RAYTRACING_GEOMETRY_DESC *geoms;
+  D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs;
+  uint64_t built;
+  int i;
+  if (!dev || count <= 0 || !vaddrs || !vcounts || !vstrides || !iaddrs || !icounts || !index32s ||
+      !opaques) {
+    return 0;
+  }
+  geoms = (D3D12_RAYTRACING_GEOMETRY_DESC *)calloc((size_t)count,
+                                                   sizeof(D3D12_RAYTRACING_GEOMETRY_DESC));
+  if (!geoms) return 0;
+  for (i = 0; i < count; i++) {
+    geoms[i].Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+    geoms[i].Flags = opaques[i] ? D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE
+                                : D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
+    geoms[i].Triangles.Transform3x4 = 0;
+    geoms[i].Triangles.IndexFormat =
+        icounts[i] > 0 ? (index32s[i] ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT)
+                       : DXGI_FORMAT_UNKNOWN;
+    geoms[i].Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+    geoms[i].Triangles.IndexCount = (UINT)(icounts[i] > 0 ? icounts[i] : 0);
+    geoms[i].Triangles.VertexCount = (UINT)vcounts[i];
+    geoms[i].Triangles.IndexBuffer = iaddrs[i];
+    geoms[i].Triangles.VertexBuffer.StartAddress = vaddrs[i];
+    geoms[i].Triangles.VertexBuffer.StrideInBytes = (UINT64)vstrides[i];
+  }
+  memset(&inputs, 0, sizeof inputs);
+  inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+  inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+  inputs.NumDescs = (UINT)count;
+  inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+  inputs.pGeometryDescs = geoms;
+  built = accel_build(dev, &inputs);
+  free(geoms);
+  return built;
+}
+
+// Multi-instance TLAS build.
+MOONBIT_FFI_EXPORT uint64_t tycho_dx12_tlas_create_multi(
+    uint64_t dev_p, int32_t count, const uint64_t *blas_addrs, const float *transforms12,
+    const int32_t *custom_indices, const int32_t *masks) {
+  TychoDxDevice *dev = as_device(dev_p);
+  D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs;
+  D3D12_RAYTRACING_INSTANCE_DESC *inst;
+  ID3D12Resource *instances = NULL;
+  void *mapped = NULL;
+  uint64_t result = 0;
+  UINT64 total_bytes;
+  int i;
+  if (!dev || count <= 0 || !blas_addrs || !transforms12 || !custom_indices || !masks) return 0;
+  total_bytes = (UINT64)count * (UINT64)sizeof(D3D12_RAYTRACING_INSTANCE_DESC);
+  instances = rt_buffer_create(dev, total_bytes, D3D12_HEAP_TYPE_UPLOAD,
+                               D3D12_RESOURCE_STATE_GENERIC_READ);
+  if (!instances) return 0;
+  if (FAILED(instances->lpVtbl->Map(instances, 0, NULL, &mapped)) || !mapped) {
+    instances->lpVtbl->Release(instances);
+    return 0;
+  }
+  inst = (D3D12_RAYTRACING_INSTANCE_DESC *)mapped;
+  memset(inst, 0, (size_t)total_bytes);
+  for (i = 0; i < count; i++) {
+    memcpy(inst[i].Transform, transforms12 + i * 12, sizeof(float) * 12);
+    inst[i].InstanceID = (UINT)(custom_indices[i] & 0xFFFFFF);
+    inst[i].InstanceMask = (UINT)(masks[i] & 0xFF);
+    inst[i].InstanceContributionToHitGroupIndex = 0;
+    inst[i].Flags = D3D12_RAYTRACING_INSTANCE_FLAG_NONE;
+    inst[i].AccelerationStructure = blas_addrs[i];
+  }
+  instances->lpVtbl->Unmap(instances, 0, NULL);
+  memset(&inputs, 0, sizeof inputs);
+  inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+  inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_NONE;
+  inputs.NumDescs = (UINT)count;
+  inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+  inputs.InstanceDescs = instances->lpVtbl->GetGPUVirtualAddress(instances);
+  result = accel_build(dev, &inputs);
+  instances->lpVtbl->Release(instances);
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// Explicit Fences & Async Command Submission
+// ---------------------------------------------------------------------------
+
+typedef struct TychoDxFence {
+  ID3D12Fence *fence;
+  HANDLE event;
+  UINT64 target;
+} TychoDxFence;
+
+static TychoDxFence *as_fence(uint64_t p) { return (TychoDxFence *)(uintptr_t)p; }
+
+MOONBIT_FFI_EXPORT uint64_t tycho_dx12_fence_create(uint64_t dev_p, int32_t signaled) {
+  TychoDxDevice *dev = as_device(dev_p);
+  TychoDxFence *f;
+  UINT64 init_val = signaled ? 1ULL : 0ULL;
+  HRESULT hr;
+  if (!dev || !dev->device) return 0;
+  f = (TychoDxFence *)calloc(1, sizeof(TychoDxFence));
+  if (!f) return 0;
+  hr = dev->device->lpVtbl->CreateFence(dev->device, init_val, D3D12_FENCE_FLAG_NONE,
+                                        &kIID_ID3D12Fence, (void **)&f->fence);
+  set_hr(hr);
+  if (FAILED(hr)) {
+    free(f);
+    return 0;
+  }
+  f->event = CreateEventW(NULL, FALSE, FALSE, NULL);
+  if (!f->event) {
+    f->fence->lpVtbl->Release(f->fence);
+    free(f);
+    return 0;
+  }
+  f->target = init_val;
+  return (uint64_t)(uintptr_t)f;
+}
+
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_fence_wait(uint64_t fence_p) {
+  TychoDxFence *f = as_fence(fence_p);
+  if (!f || !f->fence) return 0;
+  if (f->fence->lpVtbl->GetCompletedValue(f->fence) < f->target) {
+    HRESULT hr = f->fence->lpVtbl->SetEventOnCompletion(f->fence, f->target, f->event);
+    set_hr(hr);
+    if (FAILED(hr)) return 0;
+    if (WaitForSingleObject(f->event, 30000) != WAIT_OBJECT_0) return 0;
+  }
+  return 1;
+}
+
+MOONBIT_FFI_EXPORT void tycho_dx12_fence_reset(uint64_t fence_p) {
+  TychoDxFence *f = as_fence(fence_p);
+  (void)f;
+  // D3D12 fences are monotonically increasing; next submit bumps `target`.
+}
+
+MOONBIT_FFI_EXPORT void tycho_dx12_fence_destroy(uint64_t fence_p) {
+  TychoDxFence *f = as_fence(fence_p);
+  if (!f) return;
+  if (f->event) CloseHandle(f->event);
+  if (f->fence) f->fence->lpVtbl->Release(f->fence);
+  free(f);
+}
+
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_commands_submit_fence(uint64_t dev_p, uint64_t cmd_p,
+                                                            uint64_t fence_p) {
+  TychoDxDevice *dev = as_device(dev_p);
+  TychoDxCommands *cmds = as_commands(cmd_p);
+  TychoDxFence *f = as_fence(fence_p);
+  HRESULT hr;
+  if (!dev || !cmds) return 0;
+  dx12_commands_reset_buffer_states(cmds);
+  hr = cmds->list->lpVtbl->Close(cmds->list);
+  set_hr(hr);
+  if (FAILED(hr)) return 0;
+  dev->queue->lpVtbl->ExecuteCommandLists(dev->queue, 1,
+                                          (ID3D12CommandList *const *)&cmds->list);
+  if (f && f->fence) {
+    f->target += 1;
+    hr = dev->queue->lpVtbl->Signal(dev->queue, f->fence, f->target);
+    set_hr(hr);
+    if (FAILED(hr)) return 0;
+  }
+  return 1;
+}
+
+// ---------------------------------------------------------------------------
+// Bindless Descriptor Tables (contiguous block in device SRV + Sampler heaps)
+// ---------------------------------------------------------------------------
+
+typedef struct TychoDxBindlessHeap {
+  TychoDxDevice *dev;
+  UINT srv_base;
+  UINT samp_base;
+  UINT capacity;
+  uint8_t *used;
+  TychoDxTexture **textures;
+} TychoDxBindlessHeap;
+
+static TychoDxBindlessHeap *as_bindless(uint64_t p) {
+  return (TychoDxBindlessHeap *)(uintptr_t)p;
+}
+
+MOONBIT_FFI_EXPORT uint64_t tycho_dx12_bindless_create(uint64_t dev_p, int32_t capacity) {
+  TychoDxDevice *dev = as_device(dev_p);
+  TychoDxBindlessHeap *bh;
+  D3D12_CPU_DESCRIPTOR_HANDLE srv_start, samp_start;
+  D3D12_SHADER_RESOURCE_VIEW_DESC null_srv;
+  D3D12_SAMPLER_DESC def_samp;
+  UINT i;
+  if (!dev || capacity <= 0) return 0;
+  if (!ensure_srv_heap(dev)) return 0;
+  if (dev->srv_used + (UINT)capacity > dev->srv_capacity ||
+      dev->sampler_used + (UINT)capacity > dev->sampler_capacity) {
+    g_last_hr = (HRESULT)0x8007000E;
+    return 0;
+  }
+  bh = (TychoDxBindlessHeap *)calloc(1, sizeof(TychoDxBindlessHeap));
+  if (!bh) return 0;
+  bh->used = (uint8_t *)calloc((size_t)capacity, 1);
+  bh->textures = (TychoDxTexture **)calloc((size_t)capacity, sizeof(TychoDxTexture *));
+  if (!bh->used || !bh->textures) {
+    free(bh->used);
+    free(bh->textures);
+    free(bh);
+    return 0;
+  }
+  bh->dev = dev;
+  bh->srv_base = dev->srv_used;
+  bh->samp_base = dev->sampler_used;
+  bh->capacity = (UINT)capacity;
+  dev->srv_used += (UINT)capacity;
+  dev->sampler_used += (UINT)capacity;
+
+  // Populate every slot with a valid null 2D SRV and default linear sampler so
+  // unbounded space1 tables pass D3D12 Debug Layer validation.
+  memset(&null_srv, 0, sizeof null_srv);
+  null_srv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  null_srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+  null_srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  null_srv.Texture2D.MipLevels = 1;
+
+  memset(&def_samp, 0, sizeof def_samp);
+  def_samp.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+  def_samp.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+  def_samp.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+  def_samp.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+  def_samp.MaxAnisotropy = 1;
+  def_samp.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+  def_samp.MaxLOD = D3D12_FLOAT32_MAX;
+
+  dev->srv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(dev->srv_heap, &srv_start);
+  dev->sampler_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(dev->sampler_heap, &samp_start);
+  for (i = 0; i < bh->capacity; i++) {
+    D3D12_CPU_DESCRIPTOR_HANDLE sh = srv_start;
+    D3D12_CPU_DESCRIPTOR_HANDLE th = samp_start;
+    sh.ptr += (SIZE_T)(bh->srv_base + i) * dev->srv_increment;
+    th.ptr += (SIZE_T)(bh->samp_base + i) * dev->sampler_increment;
+    dev->device->lpVtbl->CreateShaderResourceView(dev->device, NULL, &null_srv, sh);
+    dev->device->lpVtbl->CreateSampler(dev->device, &def_samp, th);
+  }
+  return (uint64_t)(uintptr_t)bh;
+}
+
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_bindless_register(uint64_t heap_p, uint64_t tex_p,
+                                                        uint64_t samp_p) {
+  TychoDxBindlessHeap *bh = as_bindless(heap_p);
+  TychoDxTexture *tex = as_texture(tex_p);
+  TychoDxSampler *samp = as_sampler(samp_p);
+  D3D12_CPU_DESCRIPTOR_HANDLE sh, th;
+  D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc;
+  D3D12_SAMPLER_DESC def_samp;
+  UINT idx;
+  if (!bh || !bh->dev || !tex || !tex->resource) return -1;
+  for (idx = 0; idx < bh->capacity; idx++) {
+    if (!bh->used[idx]) break;
+  }
+  if (idx >= bh->capacity) return -1;
+  bh->used[idx] = 1;
+  bh->textures[idx] = tex;
+
+  bh->dev->srv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(bh->dev->srv_heap, &sh);
+  sh.ptr += (SIZE_T)(bh->srv_base + idx) * bh->dev->srv_increment;
+  dx12_fill_texture_srv_desc(tex, &srv_desc);
+  bh->dev->device->lpVtbl->CreateShaderResourceView(bh->dev->device, tex->resource, &srv_desc, sh);
+
+  bh->dev->sampler_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(bh->dev->sampler_heap, &th);
+  th.ptr += (SIZE_T)(bh->samp_base + idx) * bh->dev->sampler_increment;
+  if (samp) {
+    bh->dev->device->lpVtbl->CreateSampler(bh->dev->device, &samp->desc, th);
+  } else {
+    memset(&def_samp, 0, sizeof def_samp);
+    def_samp.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+    def_samp.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    def_samp.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    def_samp.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    def_samp.MaxAnisotropy = 1;
+    def_samp.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+    def_samp.MaxLOD = D3D12_FLOAT32_MAX;
+    bh->dev->device->lpVtbl->CreateSampler(bh->dev->device, &def_samp, th);
+  }
+  return (int32_t)idx;
+}
+
+MOONBIT_FFI_EXPORT void tycho_dx12_bindless_unregister(uint64_t heap_p, int32_t index) {
+  TychoDxBindlessHeap *bh = as_bindless(heap_p);
+  if (!bh || index < 0 || (UINT)index >= bh->capacity) return;
+  bh->used[index] = 0;
+  bh->textures[index] = NULL;
+}
+
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_bindless(uint64_t cmd_p, int32_t srv_root,
+                                                       int32_t samp_root, uint64_t heap_p) {
+  TychoDxCommands *cmds = as_commands(cmd_p);
+  TychoDxBindlessHeap *bh = as_bindless(heap_p);
+  D3D12_GPU_DESCRIPTOR_HANDLE srv_gpu, samp_gpu;
+  UINT i;
+  if (!cmds || !cmds->dev || !bh || srv_root < 0 || samp_root < 0) return 0;
+  for (i = 0; i < bh->capacity; i++) {
+    TychoDxTexture *t = bh->textures[i];
+    if (bh->used[i] && t && t->resource && t != cmds->depth &&
+        t != cmds->targets[1] && t != cmds->targets[2] && t != cmds->targets[3]) {
+      texture_transition(t, t->is_depth ? TYCHO_DX12_STATE_DEPTH_READ
+                                        : TYCHO_DX12_STATE_SHADER_RESOURCE,
+                         cmds->list);
+    }
+  }
+  dx12_bind_descriptor_heaps(cmds);
+  cmds->dev->srv_heap->lpVtbl->GetGPUDescriptorHandleForHeapStart(cmds->dev->srv_heap, &srv_gpu);
+  srv_gpu.ptr += (SIZE_T)bh->srv_base * cmds->dev->srv_increment;
+  cmds->list->lpVtbl->SetGraphicsRootDescriptorTable(cmds->list, (UINT)srv_root, srv_gpu);
+  cmds->dev->sampler_heap->lpVtbl->GetGPUDescriptorHandleForHeapStart(cmds->dev->sampler_heap,
+                                                                      &samp_gpu);
+  samp_gpu.ptr += (SIZE_T)bh->samp_base * cmds->dev->sampler_increment;
+  cmds->list->lpVtbl->SetGraphicsRootDescriptorTable(cmds->list, (UINT)samp_root, samp_gpu);
+  return 1;
+}
+
+MOONBIT_FFI_EXPORT void tycho_dx12_bindless_destroy(uint64_t heap_p) {
+  TychoDxBindlessHeap *bh = as_bindless(heap_p);
+  if (!bh) return;
+  if (bh->dev) {
+    if (bh->srv_base + bh->capacity == bh->dev->srv_used) {
+      bh->dev->srv_used = bh->srv_base;
+    }
+    if (bh->samp_base + bh->capacity == bh->dev->sampler_used) {
+      bh->dev->sampler_used = bh->samp_base;
+    }
+  }
+  free(bh->used);
+  free(bh->textures);
+  free(bh);
+}
+
 #else  // !defined(_WIN32)
 
 // Non-Windows hosts: keep the package buildable, every entry point reports
@@ -6482,5 +6904,86 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_texture_upload_subregion(
   (void)mip;
   return 0;
 }
+
+MOONBIT_FFI_EXPORT uint64_t tycho_dx12_blas_create_multi(
+    uint64_t dev_p, int32_t count, const uint64_t *vaddrs, const int32_t *vcounts,
+    const int32_t *vstrides, const uint64_t *iaddrs, const int32_t *icounts,
+    const int32_t *index32s, const int32_t *opaques) {
+  (void)dev_p;
+  (void)count;
+  (void)vaddrs;
+  (void)vcounts;
+  (void)vstrides;
+  (void)iaddrs;
+  (void)icounts;
+  (void)index32s;
+  (void)opaques;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT uint64_t tycho_dx12_tlas_create_multi(
+    uint64_t dev_p, int32_t count, const uint64_t *blas_addrs, const float *transforms12,
+    const int32_t *custom_indices, const int32_t *masks) {
+  (void)dev_p;
+  (void)count;
+  (void)blas_addrs;
+  (void)transforms12;
+  (void)custom_indices;
+  (void)masks;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT uint64_t tycho_dx12_fence_create(uint64_t dev_p, int32_t signaled) {
+  (void)dev_p;
+  (void)signaled;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_fence_wait(uint64_t fence_p) {
+  (void)fence_p;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT void tycho_dx12_fence_reset(uint64_t fence_p) { (void)fence_p; }
+
+MOONBIT_FFI_EXPORT void tycho_dx12_fence_destroy(uint64_t fence_p) { (void)fence_p; }
+
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_commands_submit_fence(uint64_t dev_p, uint64_t cmd_p,
+                                                            uint64_t fence_p) {
+  (void)dev_p;
+  (void)cmd_p;
+  (void)fence_p;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT uint64_t tycho_dx12_bindless_create(uint64_t dev_p, int32_t capacity) {
+  (void)dev_p;
+  (void)capacity;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_bindless_register(uint64_t heap_p, uint64_t tex_p,
+                                                        uint64_t samp_p) {
+  (void)heap_p;
+  (void)tex_p;
+  (void)samp_p;
+  return -1;
+}
+
+MOONBIT_FFI_EXPORT void tycho_dx12_bindless_unregister(uint64_t heap_p, int32_t index) {
+  (void)heap_p;
+  (void)index;
+}
+
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_bindless(uint64_t cmd_p, int32_t srv_root,
+                                                       int32_t samp_root, uint64_t heap_p) {
+  (void)cmd_p;
+  (void)srv_root;
+  (void)samp_root;
+  (void)heap_p;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT void tycho_dx12_bindless_destroy(uint64_t heap_p) { (void)heap_p; }
 
 #endif  // defined(_WIN32)

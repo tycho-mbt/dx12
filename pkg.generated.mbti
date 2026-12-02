@@ -5857,10 +5857,20 @@ pub struct AccelStruct {
   handle : UInt64
 }
 pub fn AccelStruct::create_blas(Device, UInt64, Int32, vertex_stride? : Int32, index_address? : UInt64, index_count? : Int32, index32? : Bool, is_opaque? : Bool) -> Self?
+pub fn AccelStruct::create_blas_multi(Device, FixedArray[UInt64], FixedArray[Int32], FixedArray[Int32], FixedArray[UInt64], FixedArray[Int32], FixedArray[Int32], FixedArray[Int32]) -> Self?
 pub fn AccelStruct::create_tlas(Device, UInt64, FixedArray[Float], custom_index? : Int32, mask? : Int32) -> Self?
+pub fn AccelStruct::create_tlas_multi(Device, FixedArray[UInt64], FixedArray[Float], FixedArray[Int32], FixedArray[Int32]) -> Self?
 pub fn AccelStruct::destroy(Self) -> Unit
 pub fn AccelStruct::gpu_address(Self) -> UInt64
 pub fn AccelStruct::handle(Self) -> UInt64
+
+pub struct BindlessHeap {
+  handle : UInt64
+}
+pub fn BindlessHeap::create(Device, Int32) -> Self?
+pub fn BindlessHeap::destroy(Self) -> Unit
+pub fn BindlessHeap::register_texture(Self, Texture, sampler? : Sampler) -> Int32
+pub fn BindlessHeap::unregister_texture(Self, Int32) -> Unit
 
 pub struct Buffer {
   handle : UInt64
@@ -5915,6 +5925,7 @@ pub fn CommandList::handle(Self) -> UInt64
 pub fn CommandList::reset_viewport_scissor(Self) -> Bool
 pub fn CommandList::resolve(Self, Texture, Texture) -> Bool
 pub fn CommandList::set_accel(Self, Int32, AccelStruct, compute? : Bool) -> Bool
+pub fn CommandList::set_bindless(Self, Int32, Int32, BindlessHeap) -> Bool
 pub fn CommandList::set_buffer_srv(Self, Int32, Buffer, offset? : Int32, size? : Int32, compute? : Bool) -> Bool
 pub fn CommandList::set_buffer_uav(Self, Int32, Buffer) -> Bool
 pub fn CommandList::set_buffer_uav_ex(Self, Int32, Buffer, offset? : Int32, size? : Int32) -> Bool
@@ -5934,6 +5945,7 @@ pub fn CommandList::set_stencil_ref(Self, Int32) -> Bool
 pub fn CommandList::set_texture(Self, Int32, Int32, Texture, sampler? : Sampler) -> Bool
 pub fn CommandList::set_uav(Self, Int32, Texture) -> Bool
 pub fn CommandList::set_viewport(Self, Float, Float, Float, Float, flip_y? : Bool) -> Bool
+pub fn CommandList::submit_fence(Self, Device, Fence?) -> Bool
 pub fn CommandList::transition(Self, Texture, ResourceState) -> Bool
 pub fn CommandList::uav_barrier(Self) -> Bool
 
@@ -5958,6 +5970,14 @@ pub fn Device::raytracing_tier(Self) -> Int32
 pub fn Device::shader_model(Self) -> Int32
 pub fn Device::validation_errors(Self) -> Int32
 pub fn Device::wait_idle(Self) -> Bool
+
+pub struct Fence {
+  handle : UInt64
+}
+pub fn Fence::create(Device, signaled? : Bool) -> Self?
+pub fn Fence::destroy(Self) -> Unit
+pub fn Fence::reset(Self) -> Unit
+pub fn Fence::wait(Self) -> Bool
 
 pub(all) enum IndirectKind {
   Draw

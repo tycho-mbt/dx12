@@ -328,6 +328,32 @@ extern "c" fn cmd_set_buffer_srv_ffi(cmds : UInt64, root_index : Int, buf : UInt
 
 extern "c" fn cmd_set_buffer_uav_ex_ffi(cmds : UInt64, root_index : Int, buf : UInt64, offset : Int, size : Int) -> Int32 = "tycho_dx12_cmd_set_buffer_uav_ex"
 
+#borrow(vaddrs, vcounts, vstrides, iaddrs, icounts, index32s, opaques)
+extern "c" fn blas_create_multi_ffi(dev : UInt64, count : Int, vaddrs : FixedArray[UInt64], vcounts : FixedArray[Int], vstrides : FixedArray[Int], iaddrs : FixedArray[UInt64], icounts : FixedArray[Int], index32s : FixedArray[Int], opaques : FixedArray[Int]) -> UInt64 = "tycho_dx12_blas_create_multi"
+
+#borrow(blas_addrs, transforms12, custom_indices, masks)
+extern "c" fn tlas_create_multi_ffi(dev : UInt64, count : Int, blas_addrs : FixedArray[UInt64], transforms12 : FixedArray[Float], custom_indices : FixedArray[Int], masks : FixedArray[Int]) -> UInt64 = "tycho_dx12_tlas_create_multi"
+
+extern "c" fn fence_create_ffi(dev : UInt64, signaled : Int) -> UInt64 = "tycho_dx12_fence_create"
+
+extern "c" fn fence_wait_ffi(fence : UInt64) -> Int32 = "tycho_dx12_fence_wait"
+
+extern "c" fn fence_reset_ffi(fence : UInt64) = "tycho_dx12_fence_reset"
+
+extern "c" fn fence_destroy_ffi(fence : UInt64) = "tycho_dx12_fence_destroy"
+
+extern "c" fn commands_submit_fence_ffi(dev : UInt64, cmds : UInt64, fence : UInt64) -> Int32 = "tycho_dx12_commands_submit_fence"
+
+extern "c" fn bindless_create_ffi(dev : UInt64, capacity : Int) -> UInt64 = "tycho_dx12_bindless_create"
+
+extern "c" fn bindless_register_ffi(heap : UInt64, tex : UInt64, samp : UInt64) -> Int32 = "tycho_dx12_bindless_register"
+
+extern "c" fn bindless_unregister_ffi(heap : UInt64, index : Int) = "tycho_dx12_bindless_unregister"
+
+extern "c" fn cmd_set_bindless_ffi(cmds : UInt64, srv_root : Int, samp_root : Int, heap : UInt64) -> Int32 = "tycho_dx12_cmd_set_bindless"
+
+extern "c" fn bindless_destroy_ffi(heap : UInt64) = "tycho_dx12_bindless_destroy"
+
 // ---------------------------------------------------------------------------
 // Device
 // ---------------------------------------------------------------------------
@@ -2379,4 +2405,150 @@ pub fn CommandList::draw_indexed_opt(
     first_instance,
     if flip_y { 1 } else { 0 },
   ) != 0
+}
+
+///|
+pub fn AccelStruct::create_blas_multi(
+  device : Device,
+  vaddrs : FixedArray[UInt64],
+  vcounts : FixedArray[Int],
+  vstrides : FixedArray[Int],
+  iaddrs : FixedArray[UInt64],
+  icounts : FixedArray[Int],
+  index32s : FixedArray[Int],
+  opaques : FixedArray[Int],
+) -> AccelStruct? {
+  let handle = blas_create_multi_ffi(
+    device.handle,
+    vaddrs.length(),
+    vaddrs,
+    vcounts,
+    vstrides,
+    iaddrs,
+    icounts,
+    index32s,
+    opaques,
+  )
+  if handle == (0 : UInt64) {
+    None
+  } else {
+    Some({ handle, })
+  }
+}
+
+///|
+pub fn AccelStruct::create_tlas_multi(
+  device : Device,
+  blas_addrs : FixedArray[UInt64],
+  transforms12 : FixedArray[Float],
+  custom_indices : FixedArray[Int],
+  masks : FixedArray[Int],
+) -> AccelStruct? {
+  let handle = tlas_create_multi_ffi(
+    device.handle,
+    blas_addrs.length(),
+    blas_addrs,
+    transforms12,
+    custom_indices,
+    masks,
+  )
+  if handle == (0 : UInt64) {
+    None
+  } else {
+    Some({ handle, })
+  }
+}
+
+///|
+pub struct Fence {
+  handle : UInt64
+}
+
+///|
+pub fn Fence::create(device : Device, signaled? : Bool = false) -> Fence? {
+  let handle = fence_create_ffi(device.handle, if signaled { 1 } else { 0 })
+  if handle == (0 : UInt64) {
+    None
+  } else {
+    Some({ handle, })
+  }
+}
+
+///|
+pub fn Fence::wait(self : Fence) -> Bool {
+  fence_wait_ffi(self.handle) != 0
+}
+
+///|
+pub fn Fence::reset(self : Fence) -> Unit {
+  fence_reset_ffi(self.handle)
+}
+
+///|
+pub fn Fence::destroy(self : Fence) -> Unit {
+  fence_destroy_ffi(self.handle)
+}
+
+///|
+pub fn CommandList::submit_fence(
+  self : CommandList,
+  device : Device,
+  fence : Fence?,
+) -> Bool {
+  let fh = match fence {
+    Some(f) => f.handle
+    None => (0 : UInt64)
+  }
+  commands_submit_fence_ffi(device.handle, self.handle, fh) != 0
+}
+
+///|
+pub struct BindlessHeap {
+  handle : UInt64
+}
+
+///|
+pub fn BindlessHeap::create(device : Device, capacity : Int) -> BindlessHeap? {
+  let handle = bindless_create_ffi(device.handle, capacity)
+  if handle == (0 : UInt64) {
+    None
+  } else {
+    Some({ handle, })
+  }
+}
+
+///|
+pub fn BindlessHeap::register_texture(
+  self : BindlessHeap,
+  tex : Texture,
+  sampler? : Sampler,
+) -> Int {
+  let sh = match sampler {
+    Some(s) => s.handle
+    None => (0 : UInt64)
+  }
+  bindless_register_ffi(self.handle, tex.handle, sh).to_int()
+}
+
+///|
+pub fn BindlessHeap::unregister_texture(
+  self : BindlessHeap,
+  index : Int,
+) -> Unit {
+  bindless_unregister_ffi(self.handle, index)
+}
+
+///|
+pub fn BindlessHeap::destroy(self : BindlessHeap) -> Unit {
+  bindless_destroy_ffi(self.handle)
+}
+
+///|
+pub fn CommandList::set_bindless(
+  self : CommandList,
+  srv_root : Int,
+  samp_root : Int,
+  heap : BindlessHeap,
+) -> Bool {
+  cmd_set_bindless_ffi(self.handle, srv_root, samp_root, heap.handle) != 0
 }
