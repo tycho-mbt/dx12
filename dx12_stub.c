@@ -189,6 +189,13 @@ typedef struct TychoDxDevice {
   DXGI_FORMAT blit_pso_fmt[TYCHO_DX12_BLIT_PSO_CACHE_MAX];
   ID3D12PipelineState *blit_pso[TYCHO_DX12_BLIT_PSO_CACHE_MAX];
   int blit_pso_count;
+  // Identity {0,1,2,...} per-instance vertex buffer for TYCHO_INSTID (slot 7).
+  ID3D12Resource *instance_id_buf;
+  // Reusable freed bindless descriptor ranges so Renderer recreate loops never exhaust heaps.
+  UINT bindless_free_srv[16];
+  UINT bindless_free_samp[16];
+  UINT bindless_free_cap[16];
+  int bindless_free_count;
   UINT64 timestamp_freq;
   int is_warp;
   int shader_model;
@@ -202,6 +209,7 @@ typedef struct TychoDxPipeline {
   D3D_PRIMITIVE_TOPOLOGY topology;
   int has_base_info;
   UINT base_info_root;
+  int uses_instid;
 } TychoDxPipeline;
 
 typedef struct TychoDxTexture {
@@ -805,6 +813,7 @@ MOONBIT_FFI_EXPORT void tycho_dx12_device_destroy(uint64_t p) {
       if (dev->blit_pso[sig]) dev->blit_pso[sig]->lpVtbl->Release(dev->blit_pso[sig]);
     }
     if (dev->blit_rs) dev->blit_rs->lpVtbl->Release(dev->blit_rs);
+    if (dev->instance_id_buf) dev->instance_id_buf->lpVtbl->Release(dev->instance_id_buf);
   }
   if (dev->device5) dev->device5->lpVtbl->Release(dev->device5);
   if (dev->device2) dev->device2->lpVtbl->Release(dev->device2);
@@ -1093,6 +1102,53 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_compute_cbv(uint64_t cmd_p, int32_
   return 1;
 }
 
+#define TYCHO_DX12_MAX_INSTANCE_IDS 65536U
+
+static int ensure_instance_id_buf(TychoDxDevice *dev) {
+  D3D12_HEAP_PROPERTIES heap;
+  D3D12_RESOURCE_DESC desc;
+  void *mapped = NULL;
+  uint32_t *dst;
+  UINT i;
+  HRESULT hr;
+  if (!dev || !dev->device) return 0;
+  if (dev->instance_id_buf) return 1;
+  memset(&heap, 0, sizeof heap);
+  heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+  heap.CreationNodeMask = 1;
+  heap.VisibleNodeMask = 1;
+  memset(&desc, 0, sizeof desc);
+  desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  desc.Width = (UINT64)TYCHO_DX12_MAX_INSTANCE_IDS * 4ULL;
+  desc.Height = 1;
+  desc.DepthOrArraySize = 1;
+  desc.MipLevels = 1;
+  desc.Format = DXGI_FORMAT_UNKNOWN;
+  desc.SampleDesc.Count = 1;
+  desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  hr = dev->device->lpVtbl->CreateCommittedResource(
+      dev->device, &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, NULL,
+      &kIID_ID3D12Resource, (void **)&dev->instance_id_buf);
+  set_hr(hr);
+  if (FAILED(hr) || !dev->instance_id_buf) {
+    dev->instance_id_buf = NULL;
+    return 0;
+  }
+  hr = dev->instance_id_buf->lpVtbl->Map(dev->instance_id_buf, 0, NULL, &mapped);
+  set_hr(hr);
+  if (FAILED(hr) || !mapped) {
+    dev->instance_id_buf->lpVtbl->Release(dev->instance_id_buf);
+    dev->instance_id_buf = NULL;
+    return 0;
+  }
+  dst = (uint32_t *)mapped;
+  for (i = 0; i < TYCHO_DX12_MAX_INSTANCE_IDS; i++) {
+    dst[i] = i;
+  }
+  dev->instance_id_buf->lpVtbl->Unmap(dev->instance_id_buf, 0, NULL);
+  return 1;
+}
+
 MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_pipeline(uint64_t cmd_p, uint64_t pipe_p) {
   TychoDxCommands *cmds = as_commands(cmd_p);
   TychoDxPipeline *pipe = as_pipeline(pipe_p);
@@ -1104,6 +1160,14 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_pipeline(uint64_t cmd_p, uint64_t 
   cmds->list->lpVtbl->IASetPrimitiveTopology(cmds->list, cmds->topology);
   cmds->has_base_info = pipe->has_base_info;
   cmds->base_info_root = pipe->base_info_root;
+  if (pipe->uses_instid && cmds->dev && ensure_instance_id_buf(cmds->dev)) {
+    D3D12_VERTEX_BUFFER_VIEW vbv;
+    vbv.BufferLocation = cmds->dev->instance_id_buf->lpVtbl->GetGPUVirtualAddress(
+        cmds->dev->instance_id_buf);
+    vbv.SizeInBytes = TYCHO_DX12_MAX_INSTANCE_IDS * 4U;
+    vbv.StrideInBytes = 4U;
+    cmds->list->lpVtbl->IASetVertexBuffers(cmds->list, 7, 1, &vbv);
+  }
   return 1;
 }
 
@@ -1941,6 +2005,35 @@ static int dx12_dxil_uses_cbv(const uint8_t *bc, int32_t len, uint32_t reg) {
   return 0;
 }
 
+static int dx12_isg1_uses_instid(const uint8_t *bc, int32_t len) {
+  uint32_t part_count, i;
+  if (!bc || len < 36) return 0;
+  if (bc[0] != 'D' || bc[1] != 'X' || bc[2] != 'B' || bc[3] != 'C') return 0;
+  memcpy(&part_count, bc + 28, 4);
+  if (part_count > 64 || (int64_t)32 + (int64_t)part_count * 4 > len) return 0;
+  for (i = 0; i < part_count; i++) {
+    uint32_t off, psize;
+    memcpy(&off, bc + 32 + i * 4, 4);
+    if ((int64_t)off + 8 > len) continue;
+    memcpy(&psize, bc + off + 4, 4);
+    if (memcmp(bc + off, "ISG1", 4) == 0 && (int64_t)off + 8 + psize <= len && psize >= 8) {
+      const uint8_t *p = bc + off + 8;
+      uint32_t cnt, j;
+      memcpy(&cnt, p, 4);
+      if (8 + (uint64_t)cnt * 32 > psize) return 0;
+      for (j = 0; j < cnt; j++) {
+        uint32_t name_off;
+        memcpy(&name_off, p + 8 + j * 32 + 4, 4);
+        if (name_off + 12 < psize && strcmp((const char *)(p + name_off), "TYCHO_INSTID") == 0) {
+          return 1;
+        }
+      }
+      return 0;
+    }
+  }
+  return 0;
+}
+
 // Full RHI graphics pipeline creation: supports explicit register layouts
 // (CBVs, per-slot Texture SRV+Sampler pairs, Storage Buffer SRVs, Accel SRVs,
 // Bindless space1 tables, Push Constants at b15), BlendMode/BlendState,
@@ -2133,39 +2226,54 @@ MOONBIT_FFI_EXPORT uint64_t tycho_dx12_pipeline_create_ex(
   }
 
   memset(&pso_desc, 0, sizeof pso_desc);
-  if (input_count > 0) {
-    static const DXGI_FORMAT kFormats[8] = {
-        DXGI_FORMAT_R32G32_FLOAT,       /* 0 Float2 */
-        DXGI_FORMAT_R32G32B32_FLOAT,    /* 1 Float3 */
-        DXGI_FORMAT_R32G32B32A32_FLOAT, /* 2 Float4 */
-        DXGI_FORMAT_R32_FLOAT,          /* 3 Float1 */
-        DXGI_FORMAT_R32_SINT,           /* 4 Int1 */
-        DXGI_FORMAT_R32_UINT,           /* 5 Uint1 */
-        DXGI_FORMAT_R8G8B8A8_UNORM,     /* 6 Unorm8x4 */
-        DXGI_FORMAT_R16G16B16A16_UINT,  /* 7 Uint16x4 */
-    };
-    int slang_x10 = dx12_isg1_uses_slang_x10(vs, vs_len);
-    input_elements = (D3D12_INPUT_ELEMENT_DESC *)calloc((size_t)input_count,
-                                                        sizeof(D3D12_INPUT_ELEMENT_DESC));
-    if (!input_elements) {
-      pipe->root_signature->lpVtbl->Release(pipe->root_signature);
-      free(pipe);
-      return 0;
+  {
+    int uses_instid = dx12_isg1_uses_instid(vs, vs_len);
+    int total_inputs = (input_count > 0 ? input_count : 0) + (uses_instid ? 1 : 0);
+    pipe->uses_instid = uses_instid;
+    if (total_inputs > 0) {
+      static const DXGI_FORMAT kFormats[8] = {
+          DXGI_FORMAT_R32G32_FLOAT,       /* 0 Float2 */
+          DXGI_FORMAT_R32G32B32_FLOAT,    /* 1 Float3 */
+          DXGI_FORMAT_R32G32B32A32_FLOAT, /* 2 Float4 */
+          DXGI_FORMAT_R32_FLOAT,          /* 3 Float1 */
+          DXGI_FORMAT_R32_SINT,           /* 4 Int1 */
+          DXGI_FORMAT_R32_UINT,           /* 5 Uint1 */
+          DXGI_FORMAT_R8G8B8A8_UNORM,     /* 6 Unorm8x4 */
+          DXGI_FORMAT_R16G16B16A16_UINT,  /* 7 Uint16x4 */
+      };
+      int slang_x10 = input_count > 0 ? dx12_isg1_uses_slang_x10(vs, vs_len) : 0;
+      input_elements = (D3D12_INPUT_ELEMENT_DESC *)calloc((size_t)total_inputs,
+                                                          sizeof(D3D12_INPUT_ELEMENT_DESC));
+      if (!input_elements) {
+        pipe->root_signature->lpVtbl->Release(pipe->root_signature);
+        free(pipe);
+        return 0;
+      }
+      for (i = 0; i < input_count; i++) {
+        const int32_t *e = inputs + i * 5;
+        D3D12_INPUT_ELEMENT_DESC *dst = &input_elements[i];
+        dst->SemanticName = "TEXCOORD";
+        dst->SemanticIndex = (UINT)(slang_x10 ? (e[0] * 10) : e[0]);
+        dst->Format = kFormats[e[1] < 0 || e[1] > 7 ? 0 : e[1]];
+        dst->InputSlot = (UINT)e[2];
+        dst->AlignedByteOffset = (UINT)e[3];
+        dst->InputSlotClass = e[4] ? D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA
+                                   : D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
+        dst->InstanceDataStepRate = e[4] ? 1U : 0U;
+      }
+      if (uses_instid) {
+        D3D12_INPUT_ELEMENT_DESC *dst = &input_elements[input_count > 0 ? input_count : 0];
+        dst->SemanticName = "TYCHO_INSTID";
+        dst->SemanticIndex = 0;
+        dst->Format = DXGI_FORMAT_R32_UINT;
+        dst->InputSlot = 7;
+        dst->AlignedByteOffset = 0;
+        dst->InputSlotClass = D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA;
+        dst->InstanceDataStepRate = 1U;
+      }
+      pso_desc.InputLayout.pInputElementDescs = input_elements;
+      pso_desc.InputLayout.NumElements = (UINT)total_inputs;
     }
-    for (i = 0; i < input_count; i++) {
-      const int32_t *e = inputs + i * 5;
-      D3D12_INPUT_ELEMENT_DESC *dst = &input_elements[i];
-      dst->SemanticName = "TEXCOORD";
-      dst->SemanticIndex = (UINT)(slang_x10 ? (e[0] * 10) : e[0]);
-      dst->Format = kFormats[e[1] < 0 || e[1] > 7 ? 0 : e[1]];
-      dst->InputSlot = (UINT)e[2];
-      dst->AlignedByteOffset = (UINT)e[3];
-      dst->InputSlotClass = e[4] ? D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA
-                                 : D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
-      dst->InstanceDataStepRate = e[4] ? 1U : 0U;
-    }
-    pso_desc.InputLayout.pInputElementDescs = input_elements;
-    pso_desc.InputLayout.NumElements = (UINT)input_count;
   }
 
   pso_desc.pRootSignature = pipe->root_signature;
@@ -5682,18 +5790,67 @@ MOONBIT_FFI_EXPORT uint64_t tycho_dx12_bindless_create(uint64_t dev_p, int32_t c
   D3D12_CPU_DESCRIPTOR_HANDLE srv_start, samp_start;
   D3D12_SHADER_RESOURCE_VIEW_DESC null_srv;
   D3D12_SAMPLER_DESC def_samp;
-  UINT i;
+  UINT srv_base = 0, samp_base = 0, eff_cap = 0, i;
+  int reused = 0, fi;
   if (!dev || capacity <= 0) return 0;
   if (!ensure_srv_heap(dev)) return 0;
-  if (dev->srv_used + (UINT)capacity > dev->srv_capacity ||
-      dev->sampler_used + (UINT)capacity > dev->sampler_capacity) {
-    g_last_hr = (HRESULT)0x8007000E;
-    return 0;
+
+  for (fi = 0; fi < dev->bindless_free_count; fi++) {
+    if (dev->bindless_free_cap[fi] >= (UINT)capacity) {
+      srv_base = dev->bindless_free_srv[fi];
+      samp_base = dev->bindless_free_samp[fi];
+      eff_cap = dev->bindless_free_cap[fi];
+      dev->bindless_free_count--;
+      dev->bindless_free_srv[fi] = dev->bindless_free_srv[dev->bindless_free_count];
+      dev->bindless_free_samp[fi] = dev->bindless_free_samp[dev->bindless_free_count];
+      dev->bindless_free_cap[fi] = dev->bindless_free_cap[dev->bindless_free_count];
+      reused = 1;
+      break;
+    }
   }
+  if (!reused) {
+    UINT srv_avail = dev->srv_used + 128U < dev->srv_capacity
+                         ? (dev->srv_capacity - dev->srv_used - 128U)
+                         : 0U;
+    UINT samp_avail = dev->sampler_used + 32U < dev->sampler_capacity
+                          ? (dev->sampler_capacity - dev->sampler_used - 32U)
+                          : 0U;
+    UINT avail = srv_avail < samp_avail ? srv_avail : samp_avail;
+    eff_cap = (UINT)capacity <= avail ? (UINT)capacity : avail;
+    if (eff_cap < 64U) {
+      // Fall back to largest freed block if fresh space is exhausted.
+      int best = -1;
+      for (fi = 0; fi < dev->bindless_free_count; fi++) {
+        if (best < 0 || dev->bindless_free_cap[fi] > dev->bindless_free_cap[best]) {
+          best = fi;
+        }
+      }
+      if (best >= 0 && dev->bindless_free_cap[best] >= 64U) {
+        srv_base = dev->bindless_free_srv[best];
+        samp_base = dev->bindless_free_samp[best];
+        eff_cap = dev->bindless_free_cap[best];
+        dev->bindless_free_count--;
+        dev->bindless_free_srv[best] = dev->bindless_free_srv[dev->bindless_free_count];
+        dev->bindless_free_samp[best] = dev->bindless_free_samp[dev->bindless_free_count];
+        dev->bindless_free_cap[best] = dev->bindless_free_cap[dev->bindless_free_count];
+        reused = 1;
+      } else {
+        g_last_hr = (HRESULT)0x8007000E;
+        return 0;
+      }
+    }
+    if (!reused) {
+      srv_base = dev->srv_used;
+      samp_base = dev->sampler_used;
+      dev->srv_used += eff_cap;
+      dev->sampler_used += eff_cap;
+    }
+  }
+
   bh = (TychoDxBindlessHeap *)calloc(1, sizeof(TychoDxBindlessHeap));
   if (!bh) return 0;
-  bh->used = (uint8_t *)calloc((size_t)capacity, 1);
-  bh->textures = (TychoDxTexture **)calloc((size_t)capacity, sizeof(TychoDxTexture *));
+  bh->used = (uint8_t *)calloc((size_t)eff_cap, 1);
+  bh->textures = (TychoDxTexture **)calloc((size_t)eff_cap, sizeof(TychoDxTexture *));
   if (!bh->used || !bh->textures) {
     free(bh->used);
     free(bh->textures);
@@ -5701,11 +5858,9 @@ MOONBIT_FFI_EXPORT uint64_t tycho_dx12_bindless_create(uint64_t dev_p, int32_t c
     return 0;
   }
   bh->dev = dev;
-  bh->srv_base = dev->srv_used;
-  bh->samp_base = dev->sampler_used;
-  bh->capacity = (UINT)capacity;
-  dev->srv_used += (UINT)capacity;
-  dev->sampler_used += (UINT)capacity;
+  bh->srv_base = srv_base;
+  bh->samp_base = samp_base;
+  bh->capacity = eff_cap;
 
   // Populate every slot with a valid null 2D SRV and default linear sampler so
   // unbounded space1 tables pass D3D12 Debug Layer validation.
@@ -5815,11 +5970,15 @@ MOONBIT_FFI_EXPORT void tycho_dx12_bindless_destroy(uint64_t heap_p) {
   TychoDxBindlessHeap *bh = as_bindless(heap_p);
   if (!bh) return;
   if (bh->dev) {
-    if (bh->srv_base + bh->capacity == bh->dev->srv_used) {
+    if (bh->srv_base + bh->capacity == bh->dev->srv_used &&
+        bh->samp_base + bh->capacity == bh->dev->sampler_used) {
       bh->dev->srv_used = bh->srv_base;
-    }
-    if (bh->samp_base + bh->capacity == bh->dev->sampler_used) {
       bh->dev->sampler_used = bh->samp_base;
+    } else if (bh->dev->bindless_free_count < 16) {
+      int k = bh->dev->bindless_free_count++;
+      bh->dev->bindless_free_srv[k] = bh->srv_base;
+      bh->dev->bindless_free_samp[k] = bh->samp_base;
+      bh->dev->bindless_free_cap[k] = bh->capacity;
     }
   }
   free(bh->used);
