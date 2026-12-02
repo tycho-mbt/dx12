@@ -2134,6 +2134,8 @@ pub fn dx_d3d12_device_set_private_data_interface(UInt64, UInt64, UInt64) -> Int
 
 pub fn dx_d3d12_device_set_stable_power_state(UInt64, Int32) -> Int32
 
+pub fn dx_d3d12_device_statistics_get_state_object_statistics(UInt64, UInt64) -> Int32
+
 pub fn dx_d3d12_device_tools1_get_application_specific_driver_blob_status(UInt64) -> Int32
 
 pub fn dx_d3d12_device_tools1_get_application_specific_driver_state(UInt64, UInt64) -> Int32
@@ -5564,6 +5566,10 @@ pub fn dxgi_disable_vblank_virtualization() -> Int32
 
 pub fn dxgi_get_debug_interface1(Int32, UInt64, UInt64) -> Int32
 
+pub fn dxil_psv0_storage_srv_mask(FixedArray[UInt32], FixedArray[Int32]) -> Int32
+
+pub fn dxil_reflect_compute(FixedArray[UInt32]) -> FixedArray[Int32]?
+
 pub fn env_requests_warp() -> Bool
 
 pub let iid_d3d12_command_allocator : FixedArray[Byte]
@@ -5625,6 +5631,8 @@ pub let iid_d3d12_device_removed_extended_data_settings : FixedArray[Byte]
 pub let iid_d3d12_device_removed_extended_data_settings1 : FixedArray[Byte]
 
 pub let iid_d3d12_device_removed_extended_data_settings2 : FixedArray[Byte]
+
+pub let iid_d3d12_device_statistics : FixedArray[Byte]
 
 pub let iid_d3d12_device_tools : FixedArray[Byte]
 
@@ -5882,23 +5890,34 @@ pub struct CommandList {
 pub fn CommandList::begin(Self) -> Bool
 pub fn CommandList::bind_index(Self, Buffer, Int32, Bool, offset? : Int32) -> Bool
 pub fn CommandList::bind_vertex(Self, Int32, Buffer, Int32, Int32, offset? : Int32) -> Bool
+pub fn CommandList::blit(Self, Texture, Texture, linear? : Bool) -> Bool
 pub fn CommandList::clear(Self, Texture, Float, Float, Float, Float) -> Bool
 pub fn CommandList::clear_depth(Self, Texture, depth? : Float) -> Bool
+pub fn CommandList::clear_depth_stencil(Self, Texture, Bool, Float, Bool, Int32) -> Bool
+pub fn CommandList::clear_depth_target(Self) -> Bool
 pub fn CommandList::copy_buffer(Self, Buffer, Buffer, Int32) -> Bool
 pub fn CommandList::copy_to_readback(Self, Texture, Readback) -> Bool
+pub fn CommandList::copy_to_readback_mip(Self, Texture, Readback, Int32, layer? : Int32) -> Bool
 pub fn CommandList::create(Device) -> Self?
 pub fn CommandList::destroy(Self) -> Unit
 pub fn CommandList::dispatch(Self, Int32, Int32, z? : Int32) -> Bool
 pub fn CommandList::dispatch_mesh(Self, Texture, Int32, y? : Int32, z? : Int32, flip_y? : Bool) -> Bool
 pub fn CommandList::draw(Self, Texture, Int32, instances? : Int32, flip_y? : Bool) -> Bool
 pub fn CommandList::draw_indexed(Self, Texture, Int32, instances? : Int32, first_index? : Int32, vertex_offset? : Int32, first_instance? : Int32, flip_y? : Bool) -> Bool
+pub fn CommandList::draw_indexed_opt(Self, Texture?, Int32, instances? : Int32, first_index? : Int32, vertex_offset? : Int32, first_instance? : Int32, flip_y? : Bool) -> Bool
 pub fn CommandList::draw_instanced(Self, Texture, Int32, instances? : Int32, first_vertex? : Int32, first_instance? : Int32, flip_y? : Bool) -> Bool
+pub fn CommandList::draw_instanced_opt(Self, Texture?, Int32, instances? : Int32, first_vertex? : Int32, first_instance? : Int32, flip_y? : Bool) -> Bool
+pub fn CommandList::draw_opt(Self, Texture?, Int32, instances? : Int32, flip_y? : Bool) -> Bool
 pub fn CommandList::execute_indirect(Self, IndirectKind, Buffer, tex? : Texture, count? : Int32, offset? : Int32, flip_y? : Bool) -> Bool
 pub fn CommandList::execute_indirect_counted(Self, IndirectKind, Buffer, Buffer, max_count? : Int32, tex? : Texture, offset? : Int32, count_offset? : Int32, flip_y? : Bool) -> Bool
 pub fn CommandList::execute_wait(Self, Device) -> Bool
 pub fn CommandList::handle(Self) -> UInt64
+pub fn CommandList::reset_viewport_scissor(Self) -> Bool
+pub fn CommandList::resolve(Self, Texture, Texture) -> Bool
 pub fn CommandList::set_accel(Self, Int32, AccelStruct, compute? : Bool) -> Bool
+pub fn CommandList::set_buffer_srv(Self, Int32, Buffer, offset? : Int32, size? : Int32, compute? : Bool) -> Bool
 pub fn CommandList::set_buffer_uav(Self, Int32, Buffer) -> Bool
+pub fn CommandList::set_buffer_uav_ex(Self, Int32, Buffer, offset? : Int32, size? : Int32) -> Bool
 pub fn CommandList::set_cbv(Self, Int32, Buffer, offset? : Int32) -> Bool
 pub fn CommandList::set_compute_cbv(Self, Int32, Buffer, offset? : Int32) -> Bool
 pub fn CommandList::set_compute_pipeline(Self, ComputePipeline) -> Bool
@@ -5910,14 +5929,19 @@ pub fn CommandList::set_mesh_pipeline(Self, MeshPipeline) -> Bool
 pub fn CommandList::set_pipeline(Self, Pipeline) -> Bool
 pub fn CommandList::set_root_constants(Self, Int32, FixedArray[Float], offset? : Int32) -> Bool
 pub fn CommandList::set_root_constants_bytes(Self, Int32, Bytes, offset? : Int32) -> Bool
+pub fn CommandList::set_scissor(Self, Int32, Int32, Int32, Int32) -> Bool
+pub fn CommandList::set_stencil_ref(Self, Int32) -> Bool
 pub fn CommandList::set_texture(Self, Int32, Int32, Texture, sampler? : Sampler) -> Bool
 pub fn CommandList::set_uav(Self, Int32, Texture) -> Bool
+pub fn CommandList::set_viewport(Self, Float, Float, Float, Float, flip_y? : Bool) -> Bool
 pub fn CommandList::transition(Self, Texture, ResourceState) -> Bool
+pub fn CommandList::uav_barrier(Self) -> Bool
 
 pub struct ComputePipeline {
   handle : UInt64
 }
 pub fn ComputePipeline::create(Device, FixedArray[UInt32], Int32, cbv_count? : Int32, uav_tables? : Int32, accel_tables? : Int32, push_bytes? : Int32) -> Self?
+pub fn ComputePipeline::create_ex(Device, FixedArray[UInt32], FixedArray[Int32], FixedArray[Int32], Int32, FixedArray[Int32], FixedArray[Int32], Int32) -> Self?
 pub fn ComputePipeline::destroy(Self) -> Unit
 pub fn ComputePipeline::handle(Self) -> UInt64
 
@@ -5952,6 +5976,7 @@ pub struct Pipeline {
   handle : UInt64
 }
 pub fn Pipeline::create(Device, FixedArray[UInt32], Int32, FixedArray[UInt32], Int32, cbv_count? : Int32, flip_y? : Bool, depth? : Bool, depth_write? : Bool, srv_tables? : Int32, push_bytes? : Int32, color_formats? : FixedArray[Int32], inputs? : FixedArray[Int32]) -> Self?
+pub fn Pipeline::create_ex(Device, FixedArray[UInt32], FixedArray[UInt32], FixedArray[Int32], FixedArray[Int32], Float, Float, FixedArray[Int32], FixedArray[Int32], FixedArray[Int32]) -> Self?
 pub fn Pipeline::destroy(Self) -> Unit
 pub fn Pipeline::handle(Self) -> UInt64
 
@@ -5966,6 +5991,7 @@ pub struct Readback {
 }
 pub fn Readback::bytes(Self) -> Bytes
 pub fn Readback::create(Device, Int32, Int32) -> Self?
+pub fn Readback::create_ex(Device, Int32, Int32, Int32) -> Self?
 pub fn Readback::destroy(Self) -> Unit
 pub fn Readback::handle(Self) -> UInt64
 
@@ -5978,12 +6004,16 @@ pub(all) enum ResourceState {
   ShaderResource
   UnorderedAccess
   DepthWrite
+  DepthRead
+  ResolveSource
+  ResolveDest
 }
 
 pub struct Sampler {
   handle : UInt64
 }
 pub fn Sampler::create(Device, SamplerFilter, SamplerAddress, anisotropy? : Float, min_lod? : Float, max_lod? : Float, mip_lod_bias? : Float) -> Self?
+pub fn Sampler::create_ex(Device, Int32, Int32, Int32, Int32, Int32, Float, Float, Float, Float, Int32) -> Self?
 pub fn Sampler::destroy(Self) -> Unit
 pub fn Sampler::handle(Self) -> UInt64
 
@@ -6019,12 +6049,15 @@ pub struct Texture {
 }
 pub fn Texture::create(Device, Int32, Int32, format? : Int32) -> Self?
 pub fn Texture::create_depth(Device, Int32, Int32, format? : Int32) -> Self?
+pub fn Texture::create_ex(Device, Int32, Int32, Int32, Int32, mip_levels? : Int32, array_layers? : Int32, is_cube? : Bool, sample_count? : Int32) -> Self?
 pub fn Texture::create_storage(Device, Int32, Int32) -> Self?
+pub fn Texture::create_storage_ex(Device, Int32, Int32, Int32) -> Self?
 pub fn Texture::create_uploaded(Device, Int32, Int32, Bytes, format? : Int32) -> Self?
 pub fn Texture::destroy(Self) -> Unit
 pub fn Texture::handle(Self) -> UInt64
 pub fn Texture::is_depth(Self) -> Bool
 pub fn Texture::state(Self) -> ResourceState?
+pub fn Texture::upload_subregion(Self, Device, Int32, Int32, Int32, Int32, Bytes, layer? : Int32, mip? : Int32) -> Bool
 
 pub struct TimestampPool {
   handle : UInt64

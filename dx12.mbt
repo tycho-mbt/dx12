@@ -283,6 +283,51 @@ extern "c" fn readback_destroy_ffi(rb : UInt64) = "tycho_dx12_readback_destroy"
 
 extern "c" fn readback_bytes_ffi(rb : UInt64) -> Bytes = "tycho_dx12_readback_bytes"
 
+#borrow(vs, ps, regs, state, color_formats, blend_params, inputs)
+extern "c" fn pipeline_create_ex_ffi(dev : UInt64, vs : FixedArray[UInt32], vs_bytes : Int, ps : FixedArray[UInt32], ps_bytes : Int, regs : FixedArray[Int], regs_len : Int, state : FixedArray[Int], state_len : Int, bias_constant : Float, bias_slope : Float, color_count : Int, color_formats : FixedArray[Int], blend_params : FixedArray[Int], input_count : Int, inputs : FixedArray[Int]) -> UInt64 = "tycho_dx12_pipeline_create_ex"
+
+#borrow(cs, cbv_regs, storage_regs, image_regs, accel_regs)
+extern "c" fn compute_pipeline_create_ex_ffi(dev : UInt64, cs : FixedArray[UInt32], cs_bytes : Int, cbv_count : Int, cbv_regs : FixedArray[Int], storage_count : Int, storage_regs : FixedArray[Int], storage_srv_mask : Int, image_count : Int, image_regs : FixedArray[Int], accel_count : Int, accel_regs : FixedArray[Int], push_bytes : Int) -> UInt64 = "tycho_dx12_compute_pipeline_create_ex"
+
+#borrow(bc, regs)
+extern "c" fn dxil_psv0_storage_srv_mask_ffi(bc : FixedArray[UInt32], bc_bytes : Int, regs : FixedArray[Int], count : Int) -> Int32 = "tycho_dx12_dxil_psv0_storage_srv_mask"
+
+#borrow(bc, out)
+extern "c" fn dxil_reflect_compute_ffi(bc : FixedArray[UInt32], bc_bytes : Int, out : FixedArray[Int]) -> Int32 = "tycho_dx12_dxil_reflect_compute"
+
+extern "c" fn texture_create_ex_ffi(dev : UInt64, width : Int, height : Int, format_code : Int, flags : Int, mip_levels : Int, array_layers : Int, is_cube : Int, sample_count : Int) -> UInt64 = "tycho_dx12_texture_create_ex"
+
+extern "c" fn storage_texture_create_ex_ffi(dev : UInt64, width : Int, height : Int, format_code : Int) -> UInt64 = "tycho_dx12_storage_texture_create_ex"
+
+#borrow(pixels)
+extern "c" fn texture_upload_subregion_ffi(dev : UInt64, tex : UInt64, x : Int, y : Int, w : Int, h : Int, pixels : Bytes, pixel_bytes : Int, layer : Int, mip : Int) -> Int32 = "tycho_dx12_texture_upload_subregion"
+
+extern "c" fn readback_create_ex_ffi(dev : UInt64, width : Int, height : Int, bpp : Int) -> UInt64 = "tycho_dx12_readback_create_ex"
+
+extern "c" fn sampler_create_ex_ffi(dev : UInt64, mag : Int, min_f : Int, mip : Int, address : Int, border_color : Int, anisotropy : Float, min_lod : Float, max_lod : Float, mip_lod_bias : Float, compare_op : Int) -> UInt64 = "tycho_dx12_sampler_create_ex"
+
+extern "c" fn cmd_set_viewport_ffi(cmds : UInt64, x : Float, y : Float, w : Float, h : Float, flip_y : Int) -> Int32 = "tycho_dx12_cmd_set_viewport"
+
+extern "c" fn cmd_set_scissor_ffi(cmds : UInt64, x : Int, y : Int, w : Int, h : Int) -> Int32 = "tycho_dx12_cmd_set_scissor"
+
+extern "c" fn cmd_reset_viewport_scissor_ffi(cmds : UInt64) -> Int32 = "tycho_dx12_cmd_reset_viewport_scissor"
+
+extern "c" fn cmd_set_stencil_ref_ffi(cmds : UInt64, ref_val : Int) -> Int32 = "tycho_dx12_cmd_set_stencil_ref"
+
+extern "c" fn cmd_clear_depth_stencil_ffi(cmds : UInt64, tex : UInt64, clear_depth : Int, depth : Float, clear_stencil : Int, stencil : Int) -> Int32 = "tycho_dx12_cmd_clear_depth_stencil"
+
+extern "c" fn cmd_uav_barrier_ffi(cmds : UInt64) -> Int32 = "tycho_dx12_cmd_uav_barrier"
+
+extern "c" fn cmd_blit_ffi(cmds : UInt64, src : UInt64, dst : UInt64, linear : Int) -> Int32 = "tycho_dx12_cmd_blit"
+
+extern "c" fn cmd_resolve_ffi(cmds : UInt64, src : UInt64, dst : UInt64) -> Int32 = "tycho_dx12_cmd_resolve"
+
+extern "c" fn cmd_copy_to_readback_mip_ffi(cmds : UInt64, tex : UInt64, rb : UInt64, mip : Int, layer : Int) -> Int32 = "tycho_dx12_cmd_copy_to_readback_mip"
+
+extern "c" fn cmd_set_buffer_srv_ffi(cmds : UInt64, root_index : Int, buf : UInt64, offset : Int, size : Int, compute : Int) -> Int32 = "tycho_dx12_cmd_set_buffer_srv"
+
+extern "c" fn cmd_set_buffer_uav_ex_ffi(cmds : UInt64, root_index : Int, buf : UInt64, offset : Int, size : Int) -> Int32 = "tycho_dx12_cmd_set_buffer_uav_ex"
+
 // ---------------------------------------------------------------------------
 // Device
 // ---------------------------------------------------------------------------
@@ -761,7 +806,7 @@ pub fn Texture::create_depth(
 ///|
 pub fn Texture::is_depth(self : Texture) -> Bool {
   match self.state() {
-    Some(DepthWrite) => true
+    Some(DepthWrite) | Some(DepthRead) => true
     _ => false
   }
 }
@@ -861,6 +906,9 @@ pub(all) enum ResourceState {
   ShaderResource
   UnorderedAccess
   DepthWrite
+  DepthRead
+  ResolveSource
+  ResolveDest
 }
 
 ///|
@@ -874,6 +922,9 @@ fn ResourceState::code(self : ResourceState) -> Int {
     ShaderResource => 5
     UnorderedAccess => 6
     DepthWrite => 7
+    DepthRead => 8
+    ResolveSource => 9
+    ResolveDest => 10
   }
 }
 
@@ -888,6 +939,9 @@ fn ResourceState::from_code(code : Int) -> ResourceState? {
     5 => Some(ShaderResource)
     6 => Some(UnorderedAccess)
     7 => Some(DepthWrite)
+    8 => Some(DepthRead)
+    9 => Some(ResolveSource)
+    10 => Some(ResolveDest)
     _ => None
   }
 }
@@ -1897,4 +1951,432 @@ pub fn Swapchain::resize(
 ///|
 pub fn Swapchain::destroy(self : Swapchain) -> Unit {
   swapchain_destroy_ffi(self.handle)
+}
+
+// ---------------------------------------------------------------------------
+// Extended RHI surface (full PSO, dynamic state, blit/resolve, PSV0 reflection)
+// ---------------------------------------------------------------------------
+
+///|
+pub fn Pipeline::create_ex(
+  device : Device,
+  vs : FixedArray[UInt32],
+  ps : FixedArray[UInt32],
+  regs : FixedArray[Int],
+  state : FixedArray[Int],
+  bias_constant : Float,
+  bias_slope : Float,
+  color_formats : FixedArray[Int],
+  blend_params : FixedArray[Int],
+  inputs : FixedArray[Int],
+) -> Pipeline? {
+  let handle = pipeline_create_ex_ffi(
+    device.handle,
+    vs,
+    vs.length() * 4,
+    ps,
+    ps.length() * 4,
+    regs,
+    regs.length(),
+    state,
+    state.length(),
+    bias_constant,
+    bias_slope,
+    color_formats.length(),
+    color_formats,
+    blend_params,
+    inputs.length() / 5,
+    inputs,
+  )
+  if handle == (0 : UInt64) {
+    None
+  } else {
+    Some({ handle, })
+  }
+}
+
+///|
+pub fn ComputePipeline::create_ex(
+  device : Device,
+  cs : FixedArray[UInt32],
+  cbv_regs : FixedArray[Int],
+  storage_regs : FixedArray[Int],
+  storage_srv_mask : Int,
+  image_regs : FixedArray[Int],
+  accel_regs : FixedArray[Int],
+  push_bytes : Int,
+) -> ComputePipeline? {
+  let handle = compute_pipeline_create_ex_ffi(
+    device.handle,
+    cs,
+    cs.length() * 4,
+    cbv_regs.length(),
+    cbv_regs,
+    storage_regs.length(),
+    storage_regs,
+    storage_srv_mask,
+    image_regs.length(),
+    image_regs,
+    accel_regs.length(),
+    accel_regs,
+    push_bytes,
+  )
+  if handle == (0 : UInt64) {
+    None
+  } else {
+    Some({ handle, })
+  }
+}
+
+///|
+pub fn dxil_psv0_storage_srv_mask(
+  bc : FixedArray[UInt32],
+  regs : FixedArray[Int],
+) -> Int {
+  dxil_psv0_storage_srv_mask_ffi(bc, bc.length() * 4, regs, regs.length()).to_int()
+}
+
+///|
+pub fn dxil_reflect_compute(bc : FixedArray[UInt32]) -> FixedArray[Int]? {
+  let out : FixedArray[Int] = FixedArray::make(48, 0)
+  if dxil_reflect_compute_ffi(bc, bc.length() * 4, out) != 0 {
+    Some(out)
+  } else {
+    None
+  }
+}
+
+///|
+pub fn Texture::create_ex(
+  device : Device,
+  width : Int,
+  height : Int,
+  format_code : Int,
+  flags : Int,
+  mip_levels? : Int = 1,
+  array_layers? : Int = 1,
+  is_cube? : Bool = false,
+  sample_count? : Int = 1,
+) -> Texture? {
+  let handle = texture_create_ex_ffi(
+    device.handle,
+    width,
+    height,
+    format_code,
+    flags,
+    mip_levels,
+    array_layers,
+    if is_cube { 1 } else { 0 },
+    sample_count,
+  )
+  if handle == (0 : UInt64) {
+    None
+  } else {
+    Some({ handle, })
+  }
+}
+
+///|
+pub fn Texture::create_storage_ex(
+  device : Device,
+  width : Int,
+  height : Int,
+  format_code : Int,
+) -> Texture? {
+  let handle = storage_texture_create_ex_ffi(
+    device.handle,
+    width,
+    height,
+    format_code,
+  )
+  if handle == (0 : UInt64) {
+    None
+  } else {
+    Some({ handle, })
+  }
+}
+
+///|
+pub fn Texture::upload_subregion(
+  self : Texture,
+  device : Device,
+  x : Int,
+  y : Int,
+  w : Int,
+  h : Int,
+  pixels : Bytes,
+  layer? : Int = 0,
+  mip? : Int = 0,
+) -> Bool {
+  texture_upload_subregion_ffi(
+    device.handle,
+    self.handle,
+    x,
+    y,
+    w,
+    h,
+    pixels,
+    pixels.length(),
+    layer,
+    mip,
+  ) != 0
+}
+
+///|
+pub fn Readback::create_ex(
+  device : Device,
+  width : Int,
+  height : Int,
+  bpp : Int,
+) -> Readback? {
+  let handle = readback_create_ex_ffi(device.handle, width, height, bpp)
+  if handle == (0 : UInt64) {
+    None
+  } else {
+    Some({ handle, })
+  }
+}
+
+///|
+pub fn Sampler::create_ex(
+  device : Device,
+  mag : Int,
+  min_f : Int,
+  mip : Int,
+  address : Int,
+  border_color : Int,
+  anisotropy : Float,
+  min_lod : Float,
+  max_lod : Float,
+  mip_lod_bias : Float,
+  compare_op : Int,
+) -> Sampler? {
+  let handle = sampler_create_ex_ffi(
+    device.handle,
+    mag,
+    min_f,
+    mip,
+    address,
+    border_color,
+    anisotropy,
+    min_lod,
+    max_lod,
+    mip_lod_bias,
+    compare_op,
+  )
+  if handle == (0 : UInt64) {
+    None
+  } else {
+    Some({ handle, })
+  }
+}
+
+///|
+pub fn CommandList::set_viewport(
+  self : CommandList,
+  x : Float,
+  y : Float,
+  w : Float,
+  h : Float,
+  flip_y? : Bool = false,
+) -> Bool {
+  cmd_set_viewport_ffi(
+    self.handle,
+    x,
+    y,
+    w,
+    h,
+    if flip_y { 1 } else { 0 },
+  ) != 0
+}
+
+///|
+pub fn CommandList::set_scissor(
+  self : CommandList,
+  x : Int,
+  y : Int,
+  w : Int,
+  h : Int,
+) -> Bool {
+  cmd_set_scissor_ffi(self.handle, x, y, w, h) != 0
+}
+
+///|
+pub fn CommandList::reset_viewport_scissor(self : CommandList) -> Bool {
+  cmd_reset_viewport_scissor_ffi(self.handle) != 0
+}
+
+///|
+pub fn CommandList::set_stencil_ref(
+  self : CommandList,
+  ref_val : Int,
+) -> Bool {
+  cmd_set_stencil_ref_ffi(self.handle, ref_val) != 0
+}
+
+///|
+pub fn CommandList::clear_depth_stencil(
+  self : CommandList,
+  tex : Texture,
+  clear_depth : Bool,
+  depth : Float,
+  clear_stencil : Bool,
+  stencil : Int,
+) -> Bool {
+  cmd_clear_depth_stencil_ffi(
+    self.handle,
+    tex.handle,
+    if clear_depth { 1 } else { 0 },
+    depth,
+    if clear_stencil { 1 } else { 0 },
+    stencil,
+  ) != 0
+}
+
+///|
+pub fn CommandList::uav_barrier(self : CommandList) -> Bool {
+  cmd_uav_barrier_ffi(self.handle) != 0
+}
+
+///|
+pub fn CommandList::blit(
+  self : CommandList,
+  src : Texture,
+  dst : Texture,
+  linear? : Bool = true,
+) -> Bool {
+  cmd_blit_ffi(
+    self.handle,
+    src.handle,
+    dst.handle,
+    if linear { 1 } else { 0 },
+  ) != 0
+}
+
+///|
+pub fn CommandList::resolve(
+  self : CommandList,
+  src : Texture,
+  dst : Texture,
+) -> Bool {
+  cmd_resolve_ffi(self.handle, src.handle, dst.handle) != 0
+}
+
+///|
+pub fn CommandList::copy_to_readback_mip(
+  self : CommandList,
+  tex : Texture,
+  rb : Readback,
+  mip : Int,
+  layer? : Int = 0,
+) -> Bool {
+  cmd_copy_to_readback_mip_ffi(self.handle, tex.handle, rb.handle, mip, layer) != 0
+}
+
+///|
+pub fn CommandList::set_buffer_srv(
+  self : CommandList,
+  root_index : Int,
+  buf : Buffer,
+  offset? : Int = 0,
+  size? : Int = 0,
+  compute? : Bool = false,
+) -> Bool {
+  cmd_set_buffer_srv_ffi(
+    self.handle,
+    root_index,
+    buf.handle,
+    offset,
+    size,
+    if compute { 1 } else { 0 },
+  ) != 0
+}
+
+///|
+pub fn CommandList::set_buffer_uav_ex(
+  self : CommandList,
+  root_index : Int,
+  buf : Buffer,
+  offset? : Int = 0,
+  size? : Int = 0,
+) -> Bool {
+  cmd_set_buffer_uav_ex_ffi(self.handle, root_index, buf.handle, offset, size) != 0
+}
+
+///|
+pub fn CommandList::clear_depth_target(self : CommandList) -> Bool {
+  cmd_set_depth_ffi(self.handle, (0 : UInt64)) != 0
+}
+
+///|
+pub fn CommandList::draw_opt(
+  self : CommandList,
+  tex : Texture?,
+  vertices : Int,
+  instances? : Int = 1,
+  flip_y? : Bool = false,
+) -> Bool {
+  let th = match tex {
+    Some(t) => t.handle
+    None => (0 : UInt64)
+  }
+  cmd_draw_ffi(
+    self.handle,
+    th,
+    vertices,
+    instances,
+    if flip_y { 1 } else { 0 },
+  ) != 0
+}
+
+///|
+pub fn CommandList::draw_instanced_opt(
+  self : CommandList,
+  tex : Texture?,
+  vertices : Int,
+  instances? : Int = 1,
+  first_vertex? : Int = 0,
+  first_instance? : Int = 0,
+  flip_y? : Bool = false,
+) -> Bool {
+  let th = match tex {
+    Some(t) => t.handle
+    None => (0 : UInt64)
+  }
+  cmd_draw_instanced_ffi(
+    self.handle,
+    th,
+    vertices,
+    instances,
+    first_vertex,
+    first_instance,
+    if flip_y { 1 } else { 0 },
+  ) != 0
+}
+
+///|
+pub fn CommandList::draw_indexed_opt(
+  self : CommandList,
+  tex : Texture?,
+  index_count : Int,
+  instances? : Int = 1,
+  first_index? : Int = 0,
+  vertex_offset? : Int = 0,
+  first_instance? : Int = 0,
+  flip_y? : Bool = false,
+) -> Bool {
+  let th = match tex {
+    Some(t) => t.handle
+    None => (0 : UInt64)
+  }
+  cmd_draw_indexed_instanced_ffi(
+    self.handle,
+    th,
+    index_count,
+    instances,
+    first_index,
+    vertex_offset,
+    first_instance,
+    if flip_y { 1 } else { 0 },
+  ) != 0
 }
