@@ -6632,6 +6632,9 @@ interface ID3D12DeviceTools1 methods=3
   GetApplicationSpecificDriverState ret=HRESULT
     ID3DBlob ** ppBlob
   GetApplicationSpecificDriverBlobStatus ret=D3D12_APPLICATION_SPECIFIC_DRIVER_BLOB_STATUS
+interface ID3D12DeviceStatistics methods=1
+  GetStateObjectStatistics ret=HRESULT
+    D3D12_STATE_OBJECT_STATISTICS * pStatistics
 interface ID3D12SDKConfiguration methods=1
   SetSDKVersion ret=HRESULT
     UINT SDKVersion
@@ -10843,6 +10846,7 @@ iid ID3D12Tools2 01d393c5-c9b0-42a1-958c-c26b02d4d097
 iid ID3D12PageableTools 8f1359db-d8d1-42f9-b5cf-79f4cbad0d3d
 iid ID3D12DeviceTools 2ea68e9c-19c3-4e47-a109-6cdadff0aca9
 iid ID3D12DeviceTools1 e30e9fc7-e641-4d6e-8a81-9dd9206ec47a
+iid ID3D12DeviceStatistics 3d5ca1a8-a39e-4619-95e0-f9b0a40340f5
 iid ID3D12SDKConfiguration e9eb5314-33aa-42b2-a718-d77f58b1f1c7
 iid ID3D12SDKConfiguration1 8aaf9303-ad25-48b9-9a57-d9c37e009d9f
 iid ID3D12DeviceFactory 61f307d3-d34e-4e7c-8374-3ba4de23cccb

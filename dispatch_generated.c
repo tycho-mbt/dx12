@@ -6259,6 +6259,10 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_ID3D12DeviceTools1_GetApplicationSpecificD
   return ((ID3D12DeviceTools1 *)(uintptr_t)self)->lpVtbl->GetApplicationSpecificDriverBlobStatus((ID3D12DeviceTools1 *)(uintptr_t)self);
 }
 
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_ID3D12DeviceStatistics_GetStateObjectStatistics(uint64_t self, uint64_t a0) {
+  return ((ID3D12DeviceStatistics *)(uintptr_t)self)->lpVtbl->GetStateObjectStatistics((ID3D12DeviceStatistics *)(uintptr_t)self, (D3D12_STATE_OBJECT_STATISTICS *)(uintptr_t)a0);
+}
+
 MOONBIT_FFI_EXPORT int32_t tycho_dx12_ID3D12SDKConfiguration_SetSDKVersion(uint64_t self, int32_t a0, uint64_t a1) {
   return ((ID3D12SDKConfiguration *)(uintptr_t)self)->lpVtbl->SetSDKVersion((ID3D12SDKConfiguration *)(uintptr_t)self, (UINT)(int32_t)a0, (LPCSTR)(uintptr_t)a1);
 }
@@ -23326,6 +23330,12 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_ID3D12DeviceTools1_GetApplicationSpecificD
 
 MOONBIT_FFI_EXPORT int32_t tycho_dx12_ID3D12DeviceTools1_GetApplicationSpecificDriverBlobStatus(uint64_t self) {
   (void)self;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_ID3D12DeviceStatistics_GetStateObjectStatistics(uint64_t self, uint64_t a0) {
+  (void)self;
+  (void)a0;
   return 0;
 }
 

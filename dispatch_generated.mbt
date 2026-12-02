@@ -414,6 +414,12 @@ pub let iid_d3d12_device_tools1 : FixedArray[Byte] = [
 ]
 
 ///|
+pub let iid_d3d12_device_statistics : FixedArray[Byte] = [
+  0xa8, 0xa1, 0x5c, 0x3d, 0x9e, 0xa3, 0x19, 0x46,
+  0x95, 0xe0, 0xf9, 0xb0, 0xa4, 0x03, 0x40, 0xf5,
+]
+
+///|
 pub let iid_d3d12_sdk_configuration : FixedArray[Byte] = [
   0x14, 0x53, 0xeb, 0xe9, 0xaa, 0x33, 0xb2, 0x42,
   0xa7, 0x18, 0xd7, 0x7f, 0x58, 0xb1, 0xf1, 0xc7,
@@ -5479,6 +5485,9 @@ pub extern "c" fn dx_d3d12_device_tools1_get_application_specific_driver_state(o
 
 ///|
 pub extern "c" fn dx_d3d12_device_tools1_get_application_specific_driver_blob_status(obj : UInt64) -> Int = "tycho_dx12_ID3D12DeviceTools1_GetApplicationSpecificDriverBlobStatus"
+
+///|
+pub extern "c" fn dx_d3d12_device_statistics_get_state_object_statistics(obj : UInt64, p_statistics : UInt64) -> Int = "tycho_dx12_ID3D12DeviceStatistics_GetStateObjectStatistics"
 
 ///|
 pub extern "c" fn dx_d3d12_sdk_configuration_set_sdk_version(obj : UInt64, sdk_version : Int, sdk_path : UInt64) -> Int = "tycho_dx12_ID3D12SDKConfiguration_SetSDKVersion"
