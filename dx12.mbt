@@ -149,7 +149,11 @@ extern "c" fn cmd_dispatch_mesh_ffi(cmds : UInt64, tex : UInt64, x : Int, y : In
 
 extern "c" fn cmd_draw_ffi(cmds : UInt64, tex : UInt64, vertices : Int, instances : Int, flip_y : Int) -> Int32 = "tycho_dx12_cmd_draw"
 
+extern "c" fn cmd_draw_instanced_ffi(cmds : UInt64, tex : UInt64, vertices : Int, instances : Int, first_vertex : Int, first_instance : Int, flip_y : Int) -> Int32 = "tycho_dx12_cmd_draw_instanced"
+
 extern "c" fn cmd_set_cbv_ffi(cmds : UInt64, index : Int, gpu_address : UInt64) -> Int32 = "tycho_dx12_cmd_set_cbv"
+
+extern "c" fn cmd_set_compute_cbv_ffi(cmds : UInt64, index : Int, gpu_address : UInt64) -> Int32 = "tycho_dx12_cmd_set_compute_cbv"
 
 extern "c" fn buffer_create_ffi(dev : UInt64, size : Int) -> UInt64 = "tycho_dx12_buffer_create"
 
@@ -169,7 +173,13 @@ extern "c" fn buffer_destroy_ffi(buf : UInt64) = "tycho_dx12_buffer_destroy"
 extern "c" fn cmd_set_root_constants_bytes_ffi(cmds : UInt64, index : Int, data : Bytes, words : Int) -> Int32 = "tycho_dx12_cmd_set_root_constants_bytes"
 
 #borrow(data)
+extern "c" fn cmd_set_root_constants_bytes_offset_ffi(cmds : UInt64, index : Int, data : Bytes, words : Int, word_offset : Int) -> Int32 = "tycho_dx12_cmd_set_root_constants_bytes_offset"
+
+#borrow(data)
 extern "c" fn cmd_set_compute_root_constants_bytes_ffi(cmds : UInt64, index : Int, data : Bytes, words : Int) -> Int32 = "tycho_dx12_cmd_set_compute_root_constants_bytes"
+
+#borrow(data)
+extern "c" fn cmd_set_compute_root_constants_bytes_offset_ffi(cmds : UInt64, index : Int, data : Bytes, words : Int, word_offset : Int) -> Int32 = "tycho_dx12_cmd_set_compute_root_constants_bytes_offset"
 
 #borrow(dst)
 extern "c" fn buffer_download_ffi(dev : UInt64, buf : UInt64, dst : FixedArray[Byte], size : Int) -> Int32 = "tycho_dx12_buffer_download"
@@ -178,7 +188,13 @@ extern "c" fn buffer_download_ffi(dev : UInt64, buf : UInt64, dst : FixedArray[B
 extern "c" fn cmd_set_root_constants_ffi(cmds : UInt64, index : Int, data : FixedArray[Float], count : Int) -> Int32 = "tycho_dx12_cmd_set_root_constants"
 
 #borrow(data)
+extern "c" fn cmd_set_root_constants_offset_ffi(cmds : UInt64, index : Int, data : FixedArray[Float], count : Int, word_offset : Int) -> Int32 = "tycho_dx12_cmd_set_root_constants_offset"
+
+#borrow(data)
 extern "c" fn cmd_set_compute_root_constants_ffi(cmds : UInt64, index : Int, data : FixedArray[Float], count : Int) -> Int32 = "tycho_dx12_cmd_set_compute_root_constants"
+
+#borrow(data)
+extern "c" fn cmd_set_compute_root_constants_offset_ffi(cmds : UInt64, index : Int, data : FixedArray[Float], count : Int, word_offset : Int) -> Int32 = "tycho_dx12_cmd_set_compute_root_constants_offset"
 
 extern "c" fn storage_buffer_create_ffi(dev : UInt64, size : Int) -> UInt64 = "tycho_dx12_storage_buffer_create"
 
@@ -198,6 +214,8 @@ extern "c" fn commands_execute_wait_ffi(dev : UInt64, cmds : UInt64) -> Int32 = 
 extern "c" fn pipeline_create_ffi(dev : UInt64, vs : FixedArray[UInt32], vs_bytes : Int, ps : FixedArray[UInt32], ps_bytes : Int, cbv_count : Int, flip_y : Int, depth_enable : Int, depth_write : Int, srv_tables : Int, push_bytes : Int, color_count : Int, colors : FixedArray[Int], input_count : Int, inputs : FixedArray[Int]) -> UInt64 = "tycho_dx12_pipeline_create"
 
 extern "c" fn cmd_draw_indexed_ffi(cmds : UInt64, tex : UInt64, index_count : Int, instances : Int, first_index : Int, vertex_offset : Int, flip_y : Int) -> Int32 = "tycho_dx12_cmd_draw_indexed"
+
+extern "c" fn cmd_draw_indexed_instanced_ffi(cmds : UInt64, tex : UInt64, index_count : Int, instances : Int, first_index : Int, vertex_offset : Int, first_instance : Int, flip_y : Int) -> Int32 = "tycho_dx12_cmd_draw_indexed_instanced"
 
 extern "c" fn cmd_bind_vertex_ffi(cmds : UInt64, slot : Int, gpu_address : UInt64, size : Int, stride : Int) -> Int32 = "tycho_dx12_cmd_bind_vertex"
 
@@ -915,6 +933,27 @@ pub fn CommandList::draw(
 }
 
 ///|
+pub fn CommandList::draw_instanced(
+  self : CommandList,
+  tex : Texture,
+  vertices : Int,
+  instances? : Int = 1,
+  first_vertex? : Int = 0,
+  first_instance? : Int = 0,
+  flip_y? : Bool = false,
+) -> Bool {
+  cmd_draw_instanced_ffi(
+    self.handle,
+    tex.handle,
+    vertices,
+    instances,
+    first_vertex,
+    first_instance,
+    if flip_y { 1 } else { 0 },
+  ) != 0
+}
+
+///|
 /// Binds colour targets 1..3 of a multi-render-target pass; slot 0 is the
 /// texture passed to `draw`/`draw_indexed`. A null handle clears a slot.
 pub fn CommandList::set_extra_targets(
@@ -939,7 +978,7 @@ pub fn CommandList::set_extra_targets(
 }
 
 ///|
-/// Binds an upload buffer to root CBV `index` (see `Pipeline::create`'s
+/// Binds an upload buffer to graphics root CBV `index` (see `Pipeline::create`'s
 /// `cbv_count`).
 pub fn CommandList::set_cbv(
   self : CommandList,
@@ -948,6 +987,17 @@ pub fn CommandList::set_cbv(
   offset? : Int = 0,
 ) -> Bool {
   cmd_set_cbv_ffi(self.handle, index, buffer.gpu_address() + offset.to_uint64()) != 0
+}
+
+///|
+/// Binds an upload buffer to compute root CBV `index`.
+pub fn CommandList::set_compute_cbv(
+  self : CommandList,
+  index : Int,
+  buffer : Buffer,
+  offset? : Int = 0,
+) -> Bool {
+  cmd_set_compute_cbv_ffi(self.handle, index, buffer.gpu_address() + offset.to_uint64()) != 0
 }
 
 // ---------------------------------------------------------------------------
@@ -1130,8 +1180,19 @@ pub fn CommandList::set_root_constants(
   self : CommandList,
   index : Int,
   data : FixedArray[Float],
+  offset? : Int = 0,
 ) -> Bool {
-  cmd_set_root_constants_ffi(self.handle, index, data, data.length()) != 0
+  if offset == 0 {
+    cmd_set_root_constants_ffi(self.handle, index, data, data.length()) != 0
+  } else {
+    cmd_set_root_constants_offset_ffi(
+      self.handle,
+      index,
+      data,
+      data.length(),
+      offset / 4,
+    ) != 0
+  }
 }
 
 ///|
@@ -1140,8 +1201,19 @@ pub fn CommandList::set_compute_root_constants(
   self : CommandList,
   index : Int,
   data : FixedArray[Float],
+  offset? : Int = 0,
 ) -> Bool {
-  cmd_set_compute_root_constants_ffi(self.handle, index, data, data.length()) != 0
+  if offset == 0 {
+    cmd_set_compute_root_constants_ffi(self.handle, index, data, data.length()) != 0
+  } else {
+    cmd_set_compute_root_constants_offset_ffi(
+      self.handle,
+      index,
+      data,
+      data.length(),
+      offset / 4,
+    ) != 0
+  }
 }
 
 ///|
@@ -1169,8 +1241,19 @@ pub fn CommandList::set_root_constants_bytes(
   self : CommandList,
   index : Int,
   data : Bytes,
+  offset? : Int = 0,
 ) -> Bool {
-  cmd_set_root_constants_bytes_ffi(self.handle, index, data, data.length() / 4) != 0
+  if offset == 0 {
+    cmd_set_root_constants_bytes_ffi(self.handle, index, data, data.length() / 4) != 0
+  } else {
+    cmd_set_root_constants_bytes_offset_ffi(
+      self.handle,
+      index,
+      data,
+      data.length() / 4,
+      offset / 4,
+    ) != 0
+  }
 }
 
 ///|
@@ -1178,8 +1261,19 @@ pub fn CommandList::set_compute_root_constants_bytes(
   self : CommandList,
   index : Int,
   data : Bytes,
+  offset? : Int = 0,
 ) -> Bool {
-  cmd_set_compute_root_constants_bytes_ffi(self.handle, index, data, data.length() / 4) != 0
+  if offset == 0 {
+    cmd_set_compute_root_constants_bytes_ffi(self.handle, index, data, data.length() / 4) != 0
+  } else {
+    cmd_set_compute_root_constants_bytes_offset_ffi(
+      self.handle,
+      index,
+      data,
+      data.length() / 4,
+      offset / 4,
+    ) != 0
+  }
 }
 
 ///|
@@ -1566,17 +1660,31 @@ pub fn CommandList::draw_indexed(
   instances? : Int = 1,
   first_index? : Int = 0,
   vertex_offset? : Int = 0,
+  first_instance? : Int = 0,
   flip_y? : Bool = false,
 ) -> Bool {
-  cmd_draw_indexed_ffi(
-    self.handle,
-    tex.handle,
-    index_count,
-    instances,
-    first_index,
-    vertex_offset,
-    if flip_y { 1 } else { 0 },
-  ) != 0
+  if first_instance == 0 {
+    cmd_draw_indexed_ffi(
+      self.handle,
+      tex.handle,
+      index_count,
+      instances,
+      first_index,
+      vertex_offset,
+      if flip_y { 1 } else { 0 },
+    ) != 0
+  } else {
+    cmd_draw_indexed_instanced_ffi(
+      self.handle,
+      tex.handle,
+      index_count,
+      instances,
+      first_index,
+      vertex_offset,
+      first_instance,
+      if flip_y { 1 } else { 0 },
+    ) != 0
+  }
 }
 
 // ---------------------------------------------------------------------------

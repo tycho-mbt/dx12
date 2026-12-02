@@ -270,6 +270,8 @@ static TychoDxPipeline *as_pipeline(uint64_t p) { return (TychoDxPipeline *)(uin
 static TychoDxTexture *as_texture(uint64_t p) { return (TychoDxTexture *)(uintptr_t)p; }
 static TychoDxReadback *as_readback(uint64_t p) { return (TychoDxReadback *)(uintptr_t)p; }
 static void dump_info_queue(TychoDxDevice *dev, const char *what);
+static DXGI_FORMAT dx12_format_from_code(int32_t code);
+static int dx12_format_is_depth(DXGI_FORMAT format);
 
 static TychoDxCommands *as_commands(uint64_t p) { return (TychoDxCommands *)(uintptr_t)p; }
 static TychoDxSwapchain *as_swapchain(uint64_t p) { return (TychoDxSwapchain *)(uintptr_t)p; }
@@ -945,6 +947,15 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_cbv(uint64_t cmd_p, int32_t index,
   return 1;
 }
 
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_compute_cbv(uint64_t cmd_p, int32_t index,
+                                                          uint64_t gpu_address) {
+  TychoDxCommands *cmds = as_commands(cmd_p);
+  if (!cmds || index < 0) return 0;
+  cmds->list->lpVtbl->SetComputeRootConstantBufferView(cmds->list, (UINT)index,
+                                                       (D3D12_GPU_VIRTUAL_ADDRESS)gpu_address);
+  return 1;
+}
+
 MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_pipeline(uint64_t cmd_p, uint64_t pipe_p) {
   TychoDxCommands *cmds = as_commands(cmd_p);
   TychoDxPipeline *pipe = as_pipeline(pipe_p);
@@ -1020,6 +1031,18 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_draw(uint64_t cmd_p, uint64_t tex_p, i
   return 1;
 }
 
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_draw_instanced(uint64_t cmd_p, uint64_t tex_p,
+                                                         int32_t vertices, int32_t instances,
+                                                         int32_t first_vertex,
+                                                         int32_t first_instance, int32_t flip_y) {
+  TychoDxCommands *cmds = as_commands(cmd_p);
+  if (!dx12_prepare_draw(cmds, as_texture(tex_p), flip_y)) return 0;
+  cmds->list->lpVtbl->DrawInstanced(cmds->list, (UINT)vertices,
+                                    instances > 0 ? (UINT)instances : 1U, (UINT)first_vertex,
+                                    (UINT)first_instance);
+  return 1;
+}
+
 MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_draw_indexed(uint64_t cmd_p, uint64_t tex_p,
                                                        int32_t index_count, int32_t instances,
                                                        int32_t first_index,
@@ -1029,6 +1052,17 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_draw_indexed(uint64_t cmd_p, uint64_t 
   cmds->list->lpVtbl->DrawIndexedInstanced(cmds->list, (UINT)index_count,
                                            instances > 0 ? (UINT)instances : 1U,
                                            (UINT)first_index, vertex_offset, 0);
+  return 1;
+}
+
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_draw_indexed_instanced(
+    uint64_t cmd_p, uint64_t tex_p, int32_t index_count, int32_t instances, int32_t first_index,
+    int32_t vertex_offset, int32_t first_instance, int32_t flip_y) {
+  TychoDxCommands *cmds = as_commands(cmd_p);
+  if (!dx12_prepare_draw(cmds, as_texture(tex_p), flip_y)) return 0;
+  cmds->list->lpVtbl->DrawIndexedInstanced(cmds->list, (UINT)index_count,
+                                           instances > 0 ? (UINT)instances : 1U,
+                                           (UINT)first_index, vertex_offset, (UINT)first_instance);
   return 1;
 }
 
@@ -1163,7 +1197,7 @@ MOONBIT_FFI_EXPORT uint64_t tycho_dx12_pipeline_create(uint64_t dev_p, const uin
   ID3DBlob *rs_blob = NULL;
   ID3DBlob *rs_err = NULL;
   D3D12_VERSIONED_ROOT_SIGNATURE_DESC rs_desc;
-  D3D12_ROOT_PARAMETER root_params[TYCHO_DX12_MAX_ROOT_CBVS + 3];
+  D3D12_ROOT_PARAMETER root_params[TYCHO_DX12_MAX_ROOT_CBVS + 18];
   D3D12_DESCRIPTOR_RANGE srv_ranges[8];
   D3D12_DESCRIPTOR_RANGE sampler_range;
   D3D12_INPUT_ELEMENT_DESC *input_elements = NULL;
@@ -1645,6 +1679,7 @@ static int ensure_srv_heap(TychoDxDevice *dev) {
     sd.MaxLOD = D3D12_FLOAT32_MAX;
     dev->sampler_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(dev->sampler_heap, &handle);
     dev->device->lpVtbl->CreateSampler(dev->device, &sd, handle);
+    dev->sampler_used = 1;
   }
   return 1;
 }
@@ -2088,11 +2123,29 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_root_constants_bytes(uint64_t cmd_
   return 1;
 }
 
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_root_constants_bytes_offset(
+    uint64_t cmd_p, int32_t index, const void *data, int32_t words, int32_t word_offset) {
+  TychoDxCommands *cmds = as_commands(cmd_p);
+  if (!cmds || index < 0 || !data || words <= 0 || word_offset < 0) return 0;
+  cmds->list->lpVtbl->SetGraphicsRoot32BitConstants(cmds->list, (UINT)index, (UINT)words, data,
+                                                    (UINT)word_offset);
+  return 1;
+}
+
 MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_compute_root_constants_bytes(
     uint64_t cmd_p, int32_t index, const void *data, int32_t words) {
   TychoDxCommands *cmds = as_commands(cmd_p);
   if (!cmds || index < 0 || !data || words <= 0) return 0;
   cmds->list->lpVtbl->SetComputeRoot32BitConstants(cmds->list, (UINT)index, (UINT)words, data, 0);
+  return 1;
+}
+
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_compute_root_constants_bytes_offset(
+    uint64_t cmd_p, int32_t index, const void *data, int32_t words, int32_t word_offset) {
+  TychoDxCommands *cmds = as_commands(cmd_p);
+  if (!cmds || index < 0 || !data || words <= 0 || word_offset < 0) return 0;
+  cmds->list->lpVtbl->SetComputeRoot32BitConstants(cmds->list, (UINT)index, (UINT)words, data,
+                                                   (UINT)word_offset);
   return 1;
 }
 
@@ -2187,6 +2240,17 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_root_constants(uint64_t cmd_p, int
   return 1;
 }
 
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_root_constants_offset(uint64_t cmd_p, int32_t index,
+                                                                    const uint32_t *data,
+                                                                    int32_t count,
+                                                                    int32_t word_offset) {
+  TychoDxCommands *cmds = as_commands(cmd_p);
+  if (!cmds || index < 0 || !data || count <= 0 || word_offset < 0) return 0;
+  cmds->list->lpVtbl->SetGraphicsRoot32BitConstants(cmds->list, (UINT)index, (UINT)count, data,
+                                                    (UINT)word_offset);
+  return 1;
+}
+
 MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_compute_root_constants(uint64_t cmd_p,
                                                                      int32_t index,
                                                                      const uint32_t *data,
@@ -2194,6 +2258,15 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_compute_root_constants(uint64_t cm
   TychoDxCommands *cmds = as_commands(cmd_p);
   if (!cmds || index < 0 || !data || count <= 0) return 0;
   cmds->list->lpVtbl->SetComputeRoot32BitConstants(cmds->list, (UINT)index, (UINT)count, data, 0);
+  return 1;
+}
+
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_compute_root_constants_offset(
+    uint64_t cmd_p, int32_t index, const uint32_t *data, int32_t count, int32_t word_offset) {
+  TychoDxCommands *cmds = as_commands(cmd_p);
+  if (!cmds || index < 0 || !data || count <= 0 || word_offset < 0) return 0;
+  cmds->list->lpVtbl->SetComputeRoot32BitConstants(cmds->list, (UINT)index, (UINT)count, data,
+                                                   (UINT)word_offset);
   return 1;
 }
 
@@ -3031,9 +3104,9 @@ MOONBIT_FFI_EXPORT uint64_t tycho_dx12_compute_pipeline_create(uint64_t dev_p,
   ID3DBlob *rs_blob = NULL;
   ID3DBlob *rs_err = NULL;
   D3D12_VERSIONED_ROOT_SIGNATURE_DESC rs_desc;
-  D3D12_ROOT_PARAMETER root_params[TYCHO_DX12_MAX_ROOT_CBVS + 3];
-  D3D12_DESCRIPTOR_RANGE uav_range;
-  D3D12_DESCRIPTOR_RANGE accel_range;
+  D3D12_ROOT_PARAMETER root_params[TYCHO_DX12_MAX_ROOT_CBVS + 18];
+  D3D12_DESCRIPTOR_RANGE uav_ranges[8];
+  D3D12_DESCRIPTOR_RANGE accel_ranges[8];
   D3D12_COMPUTE_PIPELINE_STATE_DESC pso_desc;
   HRESULT hr;
   int i;
@@ -3055,37 +3128,38 @@ MOONBIT_FFI_EXPORT uint64_t tycho_dx12_compute_pipeline_create(uint64_t dev_p,
   }
   memset(&rs_desc, 0, sizeof rs_desc);
   rs_desc.Version = D3D_ROOT_SIGNATURE_VERSION_1_0;
-  if (uav_tables > 0) {
-    // RUAVs u0..u(n-1) in space 0, one table at index cbv_count.
-    memset(&uav_range, 0, sizeof uav_range);
-    uav_range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
-    uav_range.NumDescriptors = (UINT)uav_tables;
-    uav_range.BaseShaderRegister = 0;
-    uav_range.RegisterSpace = 0;
-    root_params[cbv_count].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-    root_params[cbv_count].DescriptorTable.NumDescriptorRanges = 1;
-    root_params[cbv_count].DescriptorTable.pDescriptorRanges = &uav_range;
-    root_params[cbv_count].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+  // One single-descriptor table per UAV slot (u0..u(n-1), space 0), mirroring
+  // the graphics SRV layout so individual storage buffers/images do not have to
+  // occupy contiguous heap descriptors.
+  for (i = 0; i < uav_tables; i++) {
+    memset(&uav_ranges[i], 0, sizeof uav_ranges[i]);
+    uav_ranges[i].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+    uav_ranges[i].NumDescriptors = 1;
+    uav_ranges[i].BaseShaderRegister = (UINT)i;
+    uav_ranges[i].RegisterSpace = 0;
+    uav_ranges[i].OffsetInDescriptorsFromTableStart = 0;
+    root_params[cbv_count + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    root_params[cbv_count + i].DescriptorTable.NumDescriptorRanges = 1;
+    root_params[cbv_count + i].DescriptorTable.pDescriptorRanges = &uav_ranges[i];
+    root_params[cbv_count + i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
   }
-  if (accel_tables > 0) {
-    // Ray queries read the acceleration structure as an SRV at t0, in the root
-    // slot right after the UAV table.
-    memset(&accel_range, 0, sizeof accel_range);
-    accel_range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-    accel_range.NumDescriptors = (UINT)accel_tables;
-    accel_range.BaseShaderRegister = 0;
-    accel_range.RegisterSpace = 0;
-    root_params[cbv_count + (uav_tables > 0 ? 1 : 0)].ParameterType =
+  // One single-descriptor SRV table per acceleration structure (t0..t(m-1)).
+  for (i = 0; i < accel_tables; i++) {
+    memset(&accel_ranges[i], 0, sizeof accel_ranges[i]);
+    accel_ranges[i].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    accel_ranges[i].NumDescriptors = 1;
+    accel_ranges[i].BaseShaderRegister = (UINT)i;
+    accel_ranges[i].RegisterSpace = 0;
+    accel_ranges[i].OffsetInDescriptorsFromTableStart = 0;
+    root_params[cbv_count + uav_tables + i].ParameterType =
         D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-    root_params[cbv_count + (uav_tables > 0 ? 1 : 0)].DescriptorTable.NumDescriptorRanges = 1;
-    root_params[cbv_count + (uav_tables > 0 ? 1 : 0)].DescriptorTable.pDescriptorRanges =
-        &accel_range;
-    root_params[cbv_count + (uav_tables > 0 ? 1 : 0)].ShaderVisibility =
-        D3D12_SHADER_VISIBILITY_ALL;
+    root_params[cbv_count + uav_tables + i].DescriptorTable.NumDescriptorRanges = 1;
+    root_params[cbv_count + uav_tables + i].DescriptorTable.pDescriptorRanges = &accel_ranges[i];
+    root_params[cbv_count + uav_tables + i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
   }
   {
     // Same convention as the graphics path: push constants live at `b15, space0`.
-    int push_index = cbv_count + (uav_tables > 0 ? 1 : 0) + (accel_tables > 0 ? 1 : 0);
+    int push_index = cbv_count + uav_tables + accel_tables;
     if (push_bytes > 0) {
       root_params[push_index].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
       root_params[push_index].Constants.ShaderRegister = 15;
@@ -3095,8 +3169,7 @@ MOONBIT_FFI_EXPORT uint64_t tycho_dx12_compute_pipeline_create(uint64_t dev_p,
     }
   }
   rs_desc.Desc_1_0.NumParameters =
-      (UINT)(cbv_count + (uav_tables > 0 ? 1 : 0) + (accel_tables > 0 ? 1 : 0) +
-             (push_bytes > 0 ? 1 : 0));
+      (UINT)(cbv_count + uav_tables + accel_tables + (push_bytes > 0 ? 1 : 0));
   rs_desc.Desc_1_0.pParameters = rs_desc.Desc_1_0.NumParameters > 0 ? root_params : NULL;
   rs_desc.Desc_1_0.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
   hr = g_serialize_rs(&rs_desc, &rs_blob, &rs_err);
@@ -4015,6 +4088,20 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_draw(uint64_t cmd, uint64_t tex, int32
   return 0;
 }
 
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_draw_instanced(uint64_t cmd, uint64_t tex,
+                                                         int32_t vertices, int32_t instances,
+                                                         int32_t first_vertex,
+                                                         int32_t first_instance, int32_t flip_y) {
+  (void)cmd;
+  (void)tex;
+  (void)vertices;
+  (void)instances;
+  (void)first_vertex;
+  (void)first_instance;
+  (void)flip_y;
+  return 0;
+}
+
 MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_draw_indexed(uint64_t cmd, uint64_t tex,
                                                        int32_t index_count, int32_t instances,
                                                        int32_t first_index,
@@ -4026,6 +4113,20 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_draw_indexed(uint64_t cmd, uint64_t te
   (void)instances;
   (void)first_index;
   (void)vertex_offset;
+  (void)flip_y;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_draw_indexed_instanced(
+    uint64_t cmd, uint64_t tex, int32_t index_count, int32_t instances, int32_t first_index,
+    int32_t vertex_offset, int32_t first_instance, int32_t flip_y) {
+  (void)cmd;
+  (void)tex;
+  (void)index_count;
+  (void)instances;
+  (void)first_index;
+  (void)vertex_offset;
+  (void)first_instance;
   (void)flip_y;
   return 0;
 }
@@ -4061,6 +4162,14 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_bind_index(uint64_t cmd, uint64_t gpu_
 
 MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_cbv(uint64_t cmd, int32_t index,
                                                   uint64_t gpu_address) {
+  (void)cmd;
+  (void)index;
+  (void)gpu_address;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_compute_cbv(uint64_t cmd, int32_t index,
+                                                          uint64_t gpu_address) {
   (void)cmd;
   (void)index;
   (void)gpu_address;
@@ -4113,12 +4222,32 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_root_constants_bytes(uint64_t cmd,
   return 0;
 }
 
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_root_constants_bytes_offset(
+    uint64_t cmd, int32_t index, const void *data, int32_t words, int32_t word_offset) {
+  (void)cmd;
+  (void)index;
+  (void)data;
+  (void)words;
+  (void)word_offset;
+  return 0;
+}
+
 MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_compute_root_constants_bytes(
     uint64_t cmd, int32_t index, const void *data, int32_t words) {
   (void)cmd;
   (void)index;
   (void)data;
   (void)words;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_compute_root_constants_bytes_offset(
+    uint64_t cmd, int32_t index, const void *data, int32_t words, int32_t word_offset) {
+  (void)cmd;
+  (void)index;
+  (void)data;
+  (void)words;
+  (void)word_offset;
   return 0;
 }
 
@@ -4141,6 +4270,18 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_root_constants(uint64_t cmd, int32
   return 0;
 }
 
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_root_constants_offset(uint64_t cmd, int32_t index,
+                                                                    const uint32_t *data,
+                                                                    int32_t count,
+                                                                    int32_t word_offset) {
+  (void)cmd;
+  (void)index;
+  (void)data;
+  (void)count;
+  (void)word_offset;
+  return 0;
+}
+
 MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_compute_root_constants(uint64_t cmd, int32_t index,
                                                                      const uint32_t *data,
                                                                      int32_t count) {
@@ -4148,6 +4289,16 @@ MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_compute_root_constants(uint64_t cm
   (void)index;
   (void)data;
   (void)count;
+  return 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t tycho_dx12_cmd_set_compute_root_constants_offset(
+    uint64_t cmd, int32_t index, const uint32_t *data, int32_t count, int32_t word_offset) {
+  (void)cmd;
+  (void)index;
+  (void)data;
+  (void)count;
+  (void)word_offset;
   return 0;
 }
 

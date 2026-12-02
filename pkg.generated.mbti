@@ -5891,7 +5891,8 @@ pub fn CommandList::destroy(Self) -> Unit
 pub fn CommandList::dispatch(Self, Int32, Int32, z? : Int32) -> Bool
 pub fn CommandList::dispatch_mesh(Self, Texture, Int32, y? : Int32, z? : Int32, flip_y? : Bool) -> Bool
 pub fn CommandList::draw(Self, Texture, Int32, instances? : Int32, flip_y? : Bool) -> Bool
-pub fn CommandList::draw_indexed(Self, Texture, Int32, instances? : Int32, first_index? : Int32, vertex_offset? : Int32, flip_y? : Bool) -> Bool
+pub fn CommandList::draw_indexed(Self, Texture, Int32, instances? : Int32, first_index? : Int32, vertex_offset? : Int32, first_instance? : Int32, flip_y? : Bool) -> Bool
+pub fn CommandList::draw_instanced(Self, Texture, Int32, instances? : Int32, first_vertex? : Int32, first_instance? : Int32, flip_y? : Bool) -> Bool
 pub fn CommandList::execute_indirect(Self, IndirectKind, Buffer, tex? : Texture, count? : Int32, offset? : Int32, flip_y? : Bool) -> Bool
 pub fn CommandList::execute_indirect_counted(Self, IndirectKind, Buffer, Buffer, max_count? : Int32, tex? : Texture, offset? : Int32, count_offset? : Int32, flip_y? : Bool) -> Bool
 pub fn CommandList::execute_wait(Self, Device) -> Bool
@@ -5899,15 +5900,16 @@ pub fn CommandList::handle(Self) -> UInt64
 pub fn CommandList::set_accel(Self, Int32, AccelStruct, compute? : Bool) -> Bool
 pub fn CommandList::set_buffer_uav(Self, Int32, Buffer) -> Bool
 pub fn CommandList::set_cbv(Self, Int32, Buffer, offset? : Int32) -> Bool
+pub fn CommandList::set_compute_cbv(Self, Int32, Buffer, offset? : Int32) -> Bool
 pub fn CommandList::set_compute_pipeline(Self, ComputePipeline) -> Bool
-pub fn CommandList::set_compute_root_constants(Self, Int32, FixedArray[Float]) -> Bool
-pub fn CommandList::set_compute_root_constants_bytes(Self, Int32, Bytes) -> Bool
+pub fn CommandList::set_compute_root_constants(Self, Int32, FixedArray[Float], offset? : Int32) -> Bool
+pub fn CommandList::set_compute_root_constants_bytes(Self, Int32, Bytes, offset? : Int32) -> Bool
 pub fn CommandList::set_depth(Self, Texture) -> Bool
 pub fn CommandList::set_extra_targets(Self, Texture?, Texture?, Texture?) -> Bool
 pub fn CommandList::set_mesh_pipeline(Self, MeshPipeline) -> Bool
 pub fn CommandList::set_pipeline(Self, Pipeline) -> Bool
-pub fn CommandList::set_root_constants(Self, Int32, FixedArray[Float]) -> Bool
-pub fn CommandList::set_root_constants_bytes(Self, Int32, Bytes) -> Bool
+pub fn CommandList::set_root_constants(Self, Int32, FixedArray[Float], offset? : Int32) -> Bool
+pub fn CommandList::set_root_constants_bytes(Self, Int32, Bytes, offset? : Int32) -> Bool
 pub fn CommandList::set_texture(Self, Int32, Int32, Texture, sampler? : Sampler) -> Bool
 pub fn CommandList::set_uav(Self, Int32, Texture) -> Bool
 pub fn CommandList::transition(Self, Texture, ResourceState) -> Bool
